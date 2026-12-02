@@ -40,7 +40,7 @@ export async function GET(req: Request) {
           prob: v("precipitation_probability"), wind: v("wind_speed_10m"), solar: v("shortwave_radiation"), eto: v("et0_fao_evapotranspiration"),
         };
       });
-    return NextResponse.json({ forecast: rows(forecast, ""), previous: previous ? rows(previous, "_previous_day1") : [] });
+    return NextResponse.json({ forecast: rows(forecast, ""), previous: previous ? rows(previous, "_previous_day1") : [] }, { headers: { "Cache-Control": "private, max-age=600" } });
   } catch (e) {
     return NextResponse.json({ error: "ดึงข้อมูลพยากรณ์ไม่สำเร็จ: " + (e instanceof Error ? e.message : String(e)) }, { status: 502 });
   }

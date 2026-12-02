@@ -22,6 +22,52 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
+type Zone = "ok" | "warn" | "orange" | "bad" | "info" | "none";
+type Gauge =
+  | { kind: "fill"; ratio: number; from: string; to: string; hint?: string }
+  | { kind: "zones"; min: number; max: number; marks: number[]; zones: [number, Zone][]; ticks: number[]; hint?: string };
+
+const ZONE_COLOR: Record<Zone, string> = { ok: "#4c9a62", warn: "#f2b705", orange: "#e8833a", bad: "#c0392b", info: "#5b8ccf", none: "#cfd6c9" };
+
+/** เกจครึ่งวงกลม: แถบสีตามโซนของข้อมูล + เข็มชี้ค่า (ตัวเลขยังแสดงเป็นข้อความด้านล่าง) */
+function GaugeDial({ g }: { g: Gauge }) {
+  const cx = 100, cy = 100, r = 76, rt = 93, rn = 62;
+  const clamp = (n: number) => Math.min(1, Math.max(0, n));
+  const pt = (p: number, rad: number) => { const th = Math.PI * (1 - p); return [cx + rad * Math.cos(th), cy - rad * Math.sin(th)] as const; };
+  const arc = (p0: number, p1: number) => {
+    const [x0, y0] = pt(p0, r), [x1, y1] = pt(p1, r);
+    return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  };
+  const gap = 0.006;
+  let segs: { d: string; color: string }[] = [];
+  let needles: number[] = [];
+  let ticks: { p: number; label: string }[] = [];
+  let ends: [string, string];
+  if (g.kind === "fill") {
+    const p = clamp(g.ratio);
+    segs = [{ d: arc(0, 1), color: ZONE_COLOR.none }, ...(p > 0.01 ? [{ d: arc(0, p), color: ZONE_COLOR.ok }] : [])];
+    needles = [p]; ends = [g.from, g.to];
+  } else {
+    const pos = (v: number) => clamp((v - g.min) / (g.max - g.min));
+    let prev = g.min;
+    segs = g.zones.map(([to, z]) => { const a = pos(prev), b = pos(to); prev = to; return { d: arc(a + (a > 0 ? gap : 0), b - (b < 1 ? gap : 0)), color: ZONE_COLOR[z] }; });
+    needles = g.marks.map(pos);
+    ticks = g.ticks.map((t) => ({ p: pos(t), label: String(t) }));
+    ends = [String(g.min), String(g.max)];
+  }
+  return (
+    <svg className="dial" viewBox="0 0 200 122" aria-hidden focusable="false">
+      <title>{g.hint}</title>
+      {segs.map((s, i) => <path key={i} d={s.d} fill="none" stroke={s.color} strokeWidth={15} />)}
+      {ticks.map((t) => { const [x, y] = pt(t.p, rt); return <text key={t.label} x={x} y={y} className="dial-tick" textAnchor="middle" dominantBaseline="middle">{t.label}</text>; })}
+      {needles.map((p, i) => { const [x, y] = pt(p, rn); return <line key={i} x1={cx} y1={cy} x2={x} y2={y} className={i ? "dial-needle two" : "dial-needle"} strokeLinecap="round" />; })}
+      <circle cx={cx} cy={cy} r={6} className="dial-hub" />
+      <text x={cx - r} y={116} className="dial-end" textAnchor="middle">{ends[0]}</text>
+      <text x={cx + r} y={116} className="dial-end" textAnchor="middle">{ends[1]}</text>
+    </svg>
+  );
+}
+
 function Sec({ id, n, title, sub, children }: { id: string; n?: string; title: string; sub?: string; children: ReactNode }) {
   return (
     <section className="sec" id={id}>
@@ -75,23 +121,31 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
   const hw = side ? (W - 16) / 2 : W;
   const hasWater = allDays.some((d) => (d.water ?? 0) > 0);
 
-  const kpis: { label: string; value: string; unit: string; note: string; alert?: boolean }[] = [
-    { label: "ฝนรวม", value: f(s.rainTotal), unit: "มม.", note: `ฝน ≥1 มม. ${s.rainDays} วัน · ≥10 มม. ${s.heavyRainDays} วัน` },
-    { label: "แล้งต่อเนื่องล่าสุด", value: String(s.dryNow), unit: "วัน", note: s.dryNowFrom && s.dryNow ? `ตั้งแต่ ${thDate(s.dryNowFrom)} · นานสุด ${s.longestDry.len} วัน` : `ช่วงแล้งนานสุด ${s.longestDry.len} วัน` },
-    { label: "อุณหภูมิสูงสุด", value: f(s.tmax?.v), unit: "°C", note: `${s.tmax ? thDate(s.tmax.dates[0]) : ""} · ≥35°C ${s.daysT35} วัน`, alert: (s.tmax?.v ?? 0) >= 36 },
-    { label: "อุณหภูมิต่ำสุด", value: f(s.tmin?.v), unit: "°C", note: `${s.tmin ? s.tmin.dates.slice(0, 2).map((d) => thDate(d)).join(", ") : ""} · ≤22°C ${s.coolNights} คืน` },
-    { label: "VPD สูงสุด", value: f(s.vpdmax?.v, 2), unit: "kPa", note: `${s.vpdmax ? thDate(s.vpdmax.dates[0]) : ""} · >2.5 kPa ${s.daysVpd25} วัน`, alert: (s.vpdmax?.v ?? 0) > 2.5 },
+  const kpis: { label: string; value: string; unit: string; note: string; alert?: boolean; gauge?: Gauge }[] = [
+    { label: "ฝนรวม", value: f(s.rainTotal), unit: "มม.", note: `ฝน ≥1 มม. ${s.rainDays} วัน · ≥10 มม. ${s.heavyRainDays} วัน`,
+      gauge: allDays.length ? { kind: "fill", ratio: s.rainDays / allDays.length, from: "0", to: `${allDays.length} วัน`, hint: "สัดส่วนวันที่ฝน ≥1 มม." } : undefined },
+    { label: "แล้งต่อเนื่องล่าสุด", value: String(s.dryNow), unit: "วัน", note: s.dryNowFrom && s.dryNow ? `ตั้งแต่ ${thDate(s.dryNowFrom)} · นานสุด ${s.longestDry.len} วัน` : `ช่วงแล้งนานสุด ${s.longestDry.len} วัน`,
+      gauge: { kind: "fill", ratio: s.dryNow / Math.max(1, s.dryNow, s.longestDry.len), from: "0", to: `${Math.max(s.dryNow, s.longestDry.len)} วัน`, hint: "เทียบกับช่วงแล้งนานสุดในช่วงนี้" } },
+    { label: "อุณหภูมิสูงสุด", value: f(s.tmax?.v), unit: "°C", note: `${s.tmax ? thDate(s.tmax.dates[0]) : ""} · ≥35°C ${s.daysT35} วัน`, alert: (s.tmax?.v ?? 0) >= 36,
+      gauge: s.tmax ? { kind: "zones", min: 20, max: 42, marks: [s.tmax.v], zones: [[35, "ok"], [36, "warn"], [42, "bad"]], ticks: [35] } : undefined },
+    { label: "อุณหภูมิต่ำสุด", value: f(s.tmin?.v), unit: "°C", note: `${s.tmin ? s.tmin.dates.slice(0, 2).map((d) => thDate(d)).join(", ") : ""} · ≤22°C ${s.coolNights} คืน`,
+      gauge: s.tmin ? { kind: "zones", min: 10, max: 30, marks: [s.tmin.v], zones: [[22, "info"], [30, "none"]], ticks: [22] } : undefined },
+    { label: "VPD สูงสุด", value: f(s.vpdmax?.v, 2), unit: "kPa", note: `${s.vpdmax ? thDate(s.vpdmax.dates[0]) : ""} · >2.5 kPa ${s.daysVpd25} วัน`, alert: (s.vpdmax?.v ?? 0) > 2.5,
+      gauge: s.vpdmax ? { kind: "zones", min: 0, max: 4, marks: [s.vpdmax.v], zones: [[0.45, "none"], [1.25, "ok"], [1.6, "warn"], [2.5, "orange"], [4, "bad"]], ticks: [0.45, 1.25, 1.6, 2.5] } : undefined },
     s.hasSoil
-      ? { label: "แรงดึงน้ำดินล่าสุด", value: `${f(s.t1Last, 0)} / ${f(s.t2Last, 0)}`, unit: "kPa", note: `หัว 1 / หัว 2 · ให้น้ำรวม ${f(s.waterTotal, 0)} ลิตร` }
+      ? { label: "แรงดึงน้ำดินล่าสุด", value: `${f(s.t1Last, 0)} / ${f(s.t2Last, 0)}`, unit: "kPa", note: `หัว 1 / หัว 2 · ให้น้ำรวม ${f(s.waterTotal, 0)} ลิตร`,
+        gauge: { kind: "zones", min: 0, max: 60, marks: [s.t1Last, s.t2Last].filter((v): v is number => v != null).map(Math.abs), zones: [[10, "info"], [30, "ok"], [40, "warn"], [60, "bad"]], ticks: [10, 30, 40], hint: "ดูจากขนาดของแรงดึง (แฉะ → แห้ง)" } }
       : { label: "ETo รวม", value: f(s.etoTotal), unit: "มม.", note: `กลางวัน–กลางคืนต่างกันเฉลี่ย ${f(s.dtrAvg)}°C` },
   ];
 
   const kpiGrid = (
     <div className="kpis">
       {kpis.map((k) => (
-        <div className={k.alert ? "kpi alert" : "kpi"} key={k.label}>
+        <div className={`kpi${k.alert ? " alert" : ""}${!print && k.gauge ? " g" : ""}`} key={k.label}>
           <div className="kl">{k.label}</div>
+          {!print && k.gauge && <GaugeDial g={k.gauge} />}
           <div className={k.value.length > 6 ? "kv long" : "kv"}>{k.value}<small> {k.unit}</small></div>
+          
           <div className="kn">{k.note}</div>
         </div>
       ))}
@@ -278,7 +332,7 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
   const dryLeft = Math.max(0, DRY_TARGET - s.dryNow);
 
   const rangeChips = allDays.length > 14 && (
-    <div className="chips" role="group" aria-label="ช่วงวันที่แสดงในกราฟ">
+    <div className="chips seg-sm" role="group" aria-label="ช่วงวันที่แสดงในกราฟ">
       <span>กราฟแสดง</span>
       {[14, 30, 0].filter((n) => n === 0 || n < allDays.length).map((n) => (
         <button key={n} type="button" className={shown === n ? "on" : ""} aria-pressed={shown === n} onClick={() => setSpan(n)}>
@@ -299,9 +353,10 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
 
       {tab === "summary" && (
         <>
-          <div className="overview">
-            {main && (
-              <section className={`hero ${main.level}`}>
+          {/* สถานะหลัก + สิ่งที่ควรทำ รวมเป็นการ์ดเดียว */}
+          {main && (
+            <section className={`status ${main.level}`} aria-label="สรุปสถานะสวน">
+              <div className="status-main">
                 <span className="badge">{LEVEL_TEXT[main.level]} · ระยะ{main.tag}</span>
                 <h2>{main.title}</h2>
                 {showDry && (
@@ -314,28 +369,33 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
                   </div>
                 )}
                 <p>{main.body}</p>
-              </section>
-            )}
-            {main && (
-              <section className="todo">
+              </div>
+              <div className="status-todo todo">
                 <h3>สิ่งที่ควรทำ</h3>
                 <ol>{main.actions.map((t) => <li key={t}>{t}</li>)}</ol>
-              </section>
-            )}
-          </div>
+              </div>
+            </section>
+          )}
 
           <section className="block">
-            <h3 className="bt">ตัวเลขสำคัญ</h3>
-            <p className="bsub">{headline(a)}</p>
+            <div className="shead">
+              <h3 className="bt">ตัวเลขสำคัญ</h3>
+              <p className="bsub">{headline(a)}</p>
+            </div>
             {kpiGrid}
           </section>
 
-          {rangeChips}
-          <div className="box">{rainChart()}</div>
+          <section className="block">
+            <div className="shead row">
+              <h3 className="bt">ฝนและช่วงแล้ง</h3>
+              {rangeChips}
+            </div>
+            <div className="box stack">{rainChart()}</div>
+          </section>
 
           {others.length > 0 && (
             <section className="block">
-              <h3 className="bt">เรื่องอื่นที่ควรติดตาม</h3>
+              <div className="shead"><h3 className="bt">เรื่องอื่นที่ควรติดตาม</h3></div>
               <div className="ins">{others.map((x, i) => <InsightCard x={x} key={i} />)}</div>
             </section>
           )}
@@ -345,31 +405,38 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
       {tab === "forecast" && forecast}
 
       {tab === "weather" && (
-        <>
-          {rangeChips}
-          <div className="box">{tempChart()}</div>
-          <div className="box">{rhChart()}</div>
-          <div className="box">{vpdChart()}</div>
-          <div className="box">{heats()}</div>
-        </>
+        <section className="block">
+          <div className="shead row">
+            <h3 className="bt">อุณหภูมิ ความชื้น และ VPD</h3>
+            {rangeChips}
+          </div>
+          <div className="box stack">{tempChart()}{rhChart()}{vpdChart()}{heats()}</div>
+        </section>
       )}
 
       {tab === "soil" && (
-        <>
-          {rangeChips}
-          {s.hasSoil ? <div className="box">{soilChart()}</div> : <p className="box none">ชุดข้อมูลนี้ไม่มีค่าความชื้นดินจาก Tensiometer</p>}
-          <div className="box">{rainChart()}</div>
-          <div className="box">{etoChart()}</div>
-        </>
+        <section className="block">
+          <div className="shead row">
+            <h3 className="bt">ดิน น้ำ และการคายระเหย</h3>
+            {rangeChips}
+          </div>
+          <div className="box stack">
+            {s.hasSoil ? soilChart() : <p className="none">ชุดข้อมูลนี้ไม่มีค่าความชื้นดินจาก Tensiometer</p>}
+            {rainChart()}
+            {etoChart()}
+          </div>
+        </section>
       )}
 
       {tab === "criteria" && (
-        <>
-          {rangeChips}
-          <div className="box">{critTable()}</div>
-          <div className="box">{weekTable()}</div>
-          <div className="box">{notes}</div>
-        </>
+        <section className="block">
+          <div className="shead row">
+            <h3 className="bt">เกณฑ์ระยะ “{stageShort}” และค่ารายสัปดาห์</h3>
+            {rangeChips}
+          </div>
+          <div className="box stack">{critTable()}{weekTable()}</div>
+          {notes}
+        </section>
       )}
     </div>
   );

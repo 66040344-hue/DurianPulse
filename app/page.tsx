@@ -14,7 +14,6 @@ import { analyze, dailyCsv, thRange } from "@/lib/analyze";
 import { fromFile, fromSfi, merge } from "@/lib/parse";
 import { STAGES, type StageId } from "@/lib/rules";
 import type { Dataset, Farm } from "@/lib/types";
-import { exportPdf, exportPng } from "@/lib/export";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -22,6 +21,54 @@ const addDays = (s: string, n: number) => { const d = new Date(s + "T00:00:00");
 
 type Rows = { weather: (string | null)[][]; tensio: (string | null)[][] };
 const fetchRows = (farmId: string, start: string, end: string) => api<Rows>("/api/sfi", "POST", { action: "data", farmId, start, end });
+
+/* ---------- ดึงข้อมูลแบบเบา: แบ่งเป็นบล็อก 10 วันตามปฏิทินคงที่ + จำไว้ + ดึงพร้อมกัน ---------- */
+const BLOCK = 10;
+const EPOCH = Date.UTC(2000, 0, 1);
+const dayNo = (s: string) => Math.floor((Date.parse(s + "T00:00:00Z") - EPOCH) / 864e5);
+const fromNo = (n: number) => new Date(EPOCH + n * 864e5).toISOString().slice(0, 10);
+const LIVE_TTL = 5 * 60 * 1000; // บล็อกที่มีวันนี้อยู่ ข้อมูลยังเพิ่มได้ จึงจำไว้แค่ 5 นาที
+const PARALLEL = 3;
+const blockCache = new Map<string, { at: number; p: Promise<Rows> }>();
+
+/** บล็อกเดียวกันใช้ซ้ำได้ทั้งตอนเปลี่ยนช่วงวันที่และตอนดึงข้อมูลล่าสุดให้การพยากรณ์ */
+function blockRows(farmId: string, b: number, cap: string): Promise<Rows> {
+  const s = fromNo(b * BLOCK), full = fromNo(b * BLOCK + BLOCK - 1);
+  const e = full > cap ? cap : full;
+  const key = `${farmId}|${s}|${e}`;
+  const live = full >= cap;
+  const hit = blockCache.get(key);
+  if (hit && (!live || Date.now() - hit.at < LIVE_TTL)) return hit.p;
+  const p = fetchRows(farmId, s, e);
+  blockCache.set(key, { at: Date.now(), p });
+  p.catch(() => blockCache.delete(key)); // ล้มเหลวแล้วไม่จำ เพื่อให้ลองใหม่ได้
+  return p;
+}
+
+/** ดึงแถวข้อมูลของช่วง [start, end] (อาจเกินช่วงเล็กน้อยตามขอบบล็อก ให้กรองหลังแปลง) */
+async function rowsFor(farmId: string, start: string, end: string, onProgress?: (done: number, total: number, next: string) => void): Promise<Rows> {
+  const today = iso(new Date());
+  const cap = end > today ? end : today;
+  const first = Math.floor(dayNo(start) / BLOCK), last = Math.floor(dayNo(end) / BLOCK);
+  const ids = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  const out: Rows[] = new Array(ids.length);
+  let next = 0, done = 0;
+  const label = (b: number) => thRange(fromNo(Math.max(b * BLOCK, dayNo(start))), fromNo(Math.min(b * BLOCK + BLOCK - 1, dayNo(end))));
+  onProgress?.(0, ids.length, label(ids[0]));
+  const worker = async () => {
+    while (next < ids.length) {
+      const i = next++;
+      out[i] = await blockRows(farmId, ids[i], cap);
+      done++;
+      onProgress?.(done, ids.length, done < ids.length ? label(ids[Math.min(next, ids.length - 1)]) : "");
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, ids.length) }, worker));
+  return { weather: out.flatMap((r) => r.weather), tensio: out.flatMap((r) => r.tensio) };
+}
+
+/** ตัดข้อมูลให้อยู่ในช่วงที่ขอ */
+const clip = (d: Dataset, start: string, end: string): Dataset => ({ ...d, recs: d.recs.filter((r) => r.date >= start && r.date <= end) });
 
 function Intro({ children }: { children?: React.ReactNode }) {
   return (
@@ -65,8 +112,10 @@ function Dashboard({ user }: { user: User }) {
   const [farmId, setFarmId] = useState("");
   const [adding, setAdding] = useState(false);
   const [reconnect, setReconnect] = useState("");
+  const [picking, setPicking] = useState(false); // true = เลือกสวนแล้ว กำลังเลือกช่วงข้อมูลก่อนโหลด
   const [confirm, setConfirm] = useState<"leave" | "delete">("leave");
-  const [start, setStart] = useState(today.slice(0, 8) + "01");
+  // ช่วงเริ่มต้นที่เลือกไว้ให้: 30 วันล่าสุด (ผู้ใช้เปลี่ยนได้ก่อนโหลด และหลังโหลดแล้ว)
+  const [start, setStart] = useState(addDays(today, -29));
   const [end, setEnd] = useState(today);
   const [busy, setBusy] = useState("");
   const [loading, setLoading] = useState<Loading | null>(null);
@@ -134,14 +183,10 @@ function Dashboard({ user }: { user: User }) {
     const f = farms?.find((x) => x.id === d.farmId);
     // ข้อมูลจากไฟล์ที่ไม่ตรงกับสวนใด: ใช้เท่าที่มีในไฟล์
     if (!f) return d;
-    const to = bangkokNow().slice(0, 10);
-    const weather: (string | null)[][] = [], tensio: (string | null)[][] = [];
-    for (let s = shiftDate(to, -(TRAIN_DAYS + TEST_DAYS)); s <= to; s = shiftDate(s, 10)) {
-      const e = shiftDate(s, 9);
-      const j = await fetchRows(f.id, s, e > to ? to : e);
-      weather.push(...j.weather); tensio.push(...j.tensio);
-    }
-    const recent = weather.length ? fromSfi(f.station, weather, tensio) : null;
+    const to = bangkokNow().slice(0, 10), from = shiftDate(to, -(TRAIN_DAYS + TEST_DAYS));
+    // บล็อกที่ดึงไว้แล้วตอนเปิดดูข้อมูลจะถูกใช้ซ้ำ ไม่ต้องดึงใหม่
+    const { weather, tensio } = await rowsFor(f.id, from, to);
+    const recent = weather.length ? clip(fromSfi(f.station, weather, tensio), from, to) : null;
     // รวมกับข้อมูลที่โหลดไว้ เพื่อให้นับวันแล้งย้อนหลังได้ยาวขึ้น
     return recent ? merge(d, recent) : d;
   }
@@ -176,7 +221,7 @@ function Dashboard({ user }: { user: User }) {
   function leave() {
     confirmBox.current?.close();
     setSets([]); setCur(0); setW(0);
-    setErr("");
+    setPicking(false); setErr("");
     window.scrollTo({ top: 0 });
   }
 
@@ -186,30 +231,26 @@ function Dashboard({ user }: { user: User }) {
     await new Promise((r) => setTimeout(r, 120));
   }
 
-  async function pull() {
-    if (!farm) return;
+  async function pull(target: Farm | undefined = farm) {
+    if (!target) return;
+    const farm = target;
     const st = farm.station;
     if (!start || !end) return setErr("กรุณาเลือกวันที่ให้ครบ");
     if (start > end) return setErr("วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด");
     setErr("");
-    const weather: (string | null)[][] = [], tensio: (string | null)[][] = [];
-    const chunks: [string, string][] = [];
-    for (let s = start; s <= end; s = addDays(s, 10)) { const e = addDays(s, 9); chunks.push([s, e > end ? end : e]); }
     const soil = (st.tensioQty ?? 0) > 0;
     const info: Loading = {
-      title: farm.name, subtitle: thRange(start, end), phase: "read", done: 0, total: chunks.length,
+      title: farm.name, subtitle: thRange(start, end), phase: "read", done: 0, total: 1,
       readLabel: soil ? "ดึงข้อมูลอากาศและความชื้นดิน" : "ดึงข้อมูลอากาศ", detail: "",
     };
     window.scrollTo({ top: 0 });
     try {
-      for (let i = 0; i < chunks.length; i++) {
-        setLoading({ ...info, done: i, detail: `ช่วง ${thRange(chunks[i][0], chunks[i][1])} (ชุดที่ ${i + 1} จาก ${chunks.length})` });
-        const j = await fetchRows(farm.id, chunks[i][0], chunks[i][1]);
-        weather.push(...j.weather); tensio.push(...j.tensio);
-      }
-      if (!weather.length) throw new Error("ไม่พบข้อมูลในช่วงวันที่นี้");
-      await startAnalyze({ ...info, done: chunks.length });
-      show([{ ...fromSfi(st, weather, tensio), farmId: farm.id }]);
+      const { weather, tensio } = await rowsFor(farm.id, start, end, (done, total, next) =>
+        setLoading({ ...info, done, total, detail: done < total ? `ช่วง ${next} · เสร็จแล้ว ${done} จาก ${total} ชุด` : `ครบ ${total} ชุด` }));
+      const ds = weather.length ? clip(fromSfi(st, weather, tensio), start, end) : null;
+      if (!ds?.recs.length) throw new Error("ไม่พบข้อมูลในช่วงวันที่นี้");
+      await startAnalyze({ ...info, done: 1, total: 1 });
+      show([{ ...ds, farmId: farm.id }]);
     } catch (e) {
       if (e instanceof ApiError && e.code === "SFI_PASSWORD") setReconnect(farm.id);
       else setErr((e as Error).message);
@@ -255,6 +296,8 @@ function Dashboard({ user }: { user: User }) {
       const pages = Array.from(printRoot.current?.querySelectorAll<HTMLElement>(".page") ?? []);
       const name = `weather-report_${a.ds.station.name.replace(/[^\w-]+/g, "_")}_${a.summary.from}_${a.summary.to}`;
       try {
+        // โหลดตัวส่งออก (html-to-image, jsPDF, JSZip) เฉพาะตอนกดส่งออก
+        const { exportPdf, exportPng } = await import("@/lib/export");
         if (exporting.kind === "pdf") await exportPdf(pages, name);
         else await exportPng(pages, name, exporting.only);
       } catch (e) { setErr("ส่งออกไม่สำเร็จ: " + (e as Error).message); }
@@ -291,7 +334,7 @@ function Dashboard({ user }: { user: User }) {
     <>
       <header className={a || loading ? "top compact" : "top"}>
         <div className="wrap">
-          {loading ? (
+          {loading && !a ? (
             <div className="who">
               <span>{APP_NAME}</span>
               <h1>{loading.title}</h1>
@@ -305,8 +348,8 @@ function Dashboard({ user }: { user: User }) {
                 <span>{shownFarm && shownFarm.name !== a.ds.station.name ? `สถานี ${a.ds.station.name} · ` : ""}{thRange(a.summary.from, a.summary.to)}</span>
               </div>
               <div className="actions">
-                <button type="button" className="btn ghost" aria-haspopup="dialog" disabled={!!busy} onClick={() => ask("leave")}>เปลี่ยนสวน</button>
-                <details className="menu" ref={menu}>
+                <button type="button" className="btn ghost" aria-haspopup="dialog" disabled={!!busy || !!loading} onClick={() => ask("leave")}>เปลี่ยนสวน</button>
+                <details className={loading ? "menu off" : "menu"} ref={menu}>
                   <summary className="btn light">ส่งออก</summary>
                   <div>
                     <button type="button" onClick={() => doExport("pdf")} disabled={!!busy}>รายงาน PDF</button>
@@ -316,6 +359,30 @@ function Dashboard({ user }: { user: User }) {
                   </div>
                 </details>
               </div>
+              {/* แถบตั้งค่าการดู: ช่วงวันที่ + ระยะต้น อยู่ในส่วนหัวเพื่อไม่ต้องมีกรอบแยก */}
+              <form className="ctx" aria-busy={!!loading} onSubmit={(e) => { e.preventDefault(); if (shownFarm && !loading) pull(shownFarm); }}>
+                <fieldset disabled={!!loading}>
+                {shownFarm && (
+                  <>
+                    <div className="ctx-seg" role="group" aria-label="ช่วงวันที่แบบลัด">
+                      {presets.map((p) => {
+                        const on = start === p.start && end === today;
+                        return <button type="button" key={p.name} className={on ? "on" : ""} aria-pressed={on} onClick={() => { setStart(p.start); setEnd(today); }}>{p.name}</button>;
+                      })}
+                    </div>
+                    <label className="date"><span>ตั้งแต่</span><input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} /></label>
+                    <label className="date"><span>ถึง</span><input type="date" value={end} min={start} max={today} onChange={(e) => setEnd(e.target.value)} /></label>
+                    <button type="submit" className="btn light" disabled={!!busy || (start === a.summary.from && end === a.summary.to)}>ดูช่วงนี้</button>
+                  </>
+                )}
+                <label className="stage"><span>ระยะต้นตอนนี้</span>
+                  <select value={stage} onChange={(e) => pickStage(e.target.value as StageId)}>{STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                </label>
+                {sets.length > 1 && (
+                  <label className="stage"><span>ชุดข้อมูล</span><select value={cur} onChange={(e) => setCur(+e.target.value)}>{sets.map((d, i) => <option key={i} value={i}>{d.station.name}</option>)}</select></label>
+                )}
+                </fieldset>
+              </form>
             </>
           ) : (
             <Intro>
@@ -329,19 +396,9 @@ function Dashboard({ user }: { user: User }) {
       </header>
 
       <main className="app">
-        {a && (
-          <div className="toolbar">
-            <label>ระยะต้นตอนนี้
-              <select value={stage} onChange={(e) => pickStage(e.target.value as StageId)}>{STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-            </label>
-            {sets.length > 1 && (
-              <label>ชุดข้อมูล<select value={cur} onChange={(e) => setCur(+e.target.value)}>{sets.map((d, i) => <option key={i} value={i}>{d.station.name}</option>)}</select></label>
-            )}
-          </div>
-        )}
-        {a && messages}
+        {a && !loading && messages}
 
-        {loading && <LoadingView {...loading} />}
+        {loading && !a && <LoadingView {...loading} />}
 
         {!a && !loading && (
           <section className="panel">
@@ -358,23 +415,40 @@ function Dashboard({ user }: { user: User }) {
                 <AddFarm farms={farms} onAdded={added} onCancel={farms.length ? () => setAdding(false) : undefined} />
               ) : (
                 <>
-                  <FarmList farms={farms} selected={farmId} disabled={!!busy} onSelect={pickFarm} />
-                  <button type="button" className="btn add" disabled={!!busy} onClick={() => { setErr(""); setAdding(true); }}>+ เพิ่มสวน</button>
-                  {farm && reconnect === farm.id && <Reconnect key={farm.id} farm={farm} onDone={() => { setReconnect(""); pull(); }} />}
-                  {farm && reconnect !== farm.id && (
-                    <form className="form step" onSubmit={(e) => { e.preventDefault(); pull(); }}>
-                      <div className="chips wide" role="group" aria-label="ช่วงวันที่แบบลัด">
-                        {presets.map((p) => {
-                          const on = start === p.start && end === today;
-                          return <button type="button" key={p.name} className={on ? "on" : ""} aria-pressed={on} onClick={() => { setStart(p.start); setEnd(today); }}>{p.name}</button>;
-                        })}
+                  {farm && picking ? (
+                    <>
+                      <div className="picked">
+                        <div><b>{farm.name}</b><small>{farm.station.name}</small></div>
+                        <button type="button" className="link" disabled={!!busy} onClick={() => { setPicking(false); setReconnect(""); setErr(""); }}>เปลี่ยนสวน</button>
                       </div>
-                      <label>ตั้งแต่<input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} /></label>
-                      <label>ถึง<input type="date" value={end} min={start} max={today} onChange={(e) => setEnd(e.target.value)} /></label>
-                      <button type="submit" className="btn primary big" disabled={!!busy}>ดูข้อมูลสวน</button>
-                    </form>
+                      {reconnect === farm.id ? (
+                        <Reconnect key={farm.id} farm={farm} onDone={() => { setReconnect(""); pull(); }} />
+                      ) : (
+                        <form className="form step" onSubmit={(e) => { e.preventDefault(); pull(); }}>
+                          <div className="chips wide" role="group" aria-label="ช่วงวันที่แบบลัด">
+                            {presets.map((p) => {
+                              const on = start === p.start && end === today;
+                              return <button type="button" key={p.name} className={on ? "on" : ""} aria-pressed={on} onClick={() => { setStart(p.start); setEnd(today); }}>{p.name}</button>;
+                            })}
+                          </div>
+                          <label>ตั้งแต่<input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} /></label>
+                          <label>ถึง<input type="date" value={end} min={start} max={today} onChange={(e) => setEnd(e.target.value)} /></label>
+                          <button type="submit" className="btn primary big" disabled={!!busy}>โหลดข้อมูล</button>
+                        </form>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <FarmList farms={farms} selected={farmId} disabled={!!busy} onSelect={pickFarm} />
+                      <button type="button" className="btn add" disabled={!!busy} onClick={() => { setErr(""); setAdding(true); }}>+ เพิ่มสวน</button>
+                      {farm && (
+                        <div className="form step">
+                          <button type="button" className="btn primary big" disabled={!!busy} onClick={() => { setErr(""); setPicking(true); }}>ดูข้อมูลสวน</button>
+                        </div>
+                      )}
+                      {farm && <button type="button" className="link block-link" aria-haspopup="dialog" disabled={!!busy} onClick={() => ask("delete")}>ลบสวน “{farm.name}”</button>}
+                    </>
                   )}
-                  {farm && <button type="button" className="link block-link" aria-haspopup="dialog" disabled={!!busy} onClick={() => ask("delete")}>ลบสวน “{farm.name}”</button>}
                 </>
               )
             ) : (
@@ -390,7 +464,9 @@ function Dashboard({ user }: { user: User }) {
         )}
 
         {a && (
-          <div ref={box} className="webwrap">
+          <div ref={box} className={loading ? "webwrap refreshing" : "webwrap"} aria-busy={!!loading}>
+            {/* เปลี่ยนช่วงข้อมูล: ส่วนหัวและแท็บอยู่ที่เดิม แสดงความคืบหน้าเฉพาะส่วนเนื้อหา */}
+            {loading && <div className="refresh-layer"><LoadingView {...loading} compact /></div>}
             {w > 0 && <Report key={a.ds.station.name + a.summary.from + a.summary.to} a={a} stage={stage} width={w} forecast={<ForecastPanel fc={forecast} stage={stage} width={w} />} />}
           </div>
         )}
