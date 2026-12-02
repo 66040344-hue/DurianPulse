@@ -1,0 +1,10 @@
+// ปิดการอ่านเขียนจากเบราว์เซอร์ทั้งหมด
+// ข้อมูลสวน (รวมรหัสผ่านที่เข้ารหัส) เข้าถึงได้ผ่านเซิร์ฟเวอร์ของเว็บเท่านั้น (Admin SDK ไม่ถูกกฎนี้จำกัด)
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
