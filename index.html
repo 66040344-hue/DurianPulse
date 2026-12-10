@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Weather Leaf · สวนทุเรียน</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="now">
+
+<div class="login" id="login" hidden>
+  <section class="panel">
+    <div class="panel-h"><div><h2>เข้าสู่ระบบ Weather Leaf</h2><p class="sub">ใช้บัญชีผู้ดูที่สร้างใน Firebase Authentication</p></div></div>
+    <form id="loginForm" class="note-form">
+      <label>อีเมล<input type="email" id="email" autocomplete="username" required></label>
+      <label>รหัสผ่าน<input type="password" id="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">เข้าสู่ระบบ</button>
+      <p class="muted" id="loginMsg" role="alert"></p>
+    </form>
+  </section>
+</div>
+
+<div class="app">
+
+  <nav class="rail" aria-label="เมนูหลัก">
+    <div class="rail-brand">
+      <span class="mark" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15M5 19l8-8"/></svg></span>
+      <div><b>Weather Leaf</b><small>สถานีวัดใบทุเรียน</small></div>
+    </div>
+    <ul class="nav" id="nav">
+      <li><a href="#now" data-v="now"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15M5 19l8-8"/></svg><span>ตอนนี้</span></a></li>
+      <li><a href="#history" data-v="history"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 5-5 4 3 8-9M3 21h18"/></svg><span>ย้อนหลัง</span></a></li>
+      <li><a href="#notes" data-v="notes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5V4Zm3 6h8M8 14h8M8 17h5"/></svg><span>บันทึก</span></a></li>
+      <li><a href="#device" data-v="device"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14.5V5a2 2 0 1 1 4 0v9.5a4 4 0 1 1-4 0Z"/></svg><span>อุปกรณ์</span></a></li>
+    </ul>
+    <div class="rail-foot">
+      <p class="rail-h">สุขภาพอุปกรณ์</p>
+      <div class="nodes" id="nodeHealth"></div>
+    </div>
+  </nav>
+
+  <div class="shell">
+    <div class="demo-bar" id="demoBar" hidden>ข้อมูลจำลอง ไม่ใช่ค่าจากเซนเซอร์จริง</div>
+    <div id="banner" class="banner" role="alert" hidden><span id="bannerText"></span></div>
+
+    <header class="top">
+      <div class="top-t"><h1 id="pageT">ตอนนี้</h1><p id="pageS"></p></div>
+      <div class="dev" aria-live="polite">
+        <i class="dot" id="devDot"></i>
+        <div><b id="devText">—</b><small id="devSub">—</small></div>
+      </div>
+      <button class="icon-btn" id="btnTheme" aria-label="สลับโหมดมืดหรือสว่าง" title="โหมดมืด/สว่าง">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg>
+      </button>
+      <a class="icon-btn" id="btnGear" href="#settings" aria-label="ตั้งค่าเกณฑ์" title="ตั้งค่าเกณฑ์">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/></svg>
+      </a>
+    </header>
+
+    <main id="main">
+
+      <!-- ===== ตอนนี้ ===== -->
+      <section class="view" data-view="now" aria-label="ตอนนี้">
+        <dl class="station" id="station"></dl>
+        <div class="alerts" id="alerts" role="status"></div>
+
+        <section class="ws" id="ws" data-p="noon" aria-label="สถานีอากาศในสวน">
+          <div class="ws-box">
+            <div class="ws-scene" id="wsScene"></div>
+            <div class="ws-when"><h2 id="wsName"></h2><p id="wsClock"></p></div>
+            <div class="env" id="env"></div>
+          </div>
+        </section>
+
+        <div class="section-h">
+          <h2>ใบทั้ง 4</h2>
+          <div class="seg" id="modeSeg" role="group" aria-label="รูปแบบการแสดงใบ">
+            <button data-m="cards" aria-selected="true">การ์ด</button>
+            <button data-m="3d" aria-selected="false">3 มิติ</button>
+          </div>
+        </div>
+        <div class="leaves" id="leafCards"></div>
+
+        <section class="panel" id="p3d" hidden>
+          <div class="panel-h"><div><h2 id="t3d">ตำแหน่งหัววัดบนใบ</h2><p class="sub" id="s3d"></p></div>
+            <div class="legend" id="l3d"></div></div>
+          <div class="v3-bar">
+            <div class="seg" id="viewSeg" role="group" aria-label="มุมมอง">
+              <button data-v="iso" aria-selected="true">ภาพรวม</button>
+              <button data-v="top" aria-selected="false">บน</button>
+              <button data-v="bottom" aria-selected="false">ใต้ใบ</button>
+              <button data-v="side" aria-selected="false">ข้าง</button>
+            </div>
+            <div class="v3-tools">
+              <button class="icon-btn" id="v3zout" aria-label="ซูมออก">−</button>
+              <button class="icon-btn" id="v3zin" aria-label="ซูมเข้า">+</button>
+              <label class="chk"><input type="checkbox" id="v3spin"> หมุนเอง</label>
+            </div>
+          </div>
+          <div class="v3-body">
+            <div class="v3-stage" id="v3stage">
+              <canvas id="cv3d" role="img" tabindex="0" aria-label="แบบจำลอง 3 มิติของหัววัดบนใบ"></canvas>
+              <div class="v3-hint">ลากเพื่อหมุน ดับเบิลคลิกเพื่อรีเซ็ต วงประคือหัววัดที่อยู่อีกด้านของใบ</div>
+            </div>
+            <div class="v3-read" id="v3read" aria-live="polite"></div>
+          </div>
+          <div class="v3-time">
+            <label for="v3t">ย้อนดู 24 ชม.</label>
+            <input type="range" id="v3t" min="0" max="0" step="1" value="0">
+            <output id="v3tOut" for="v3t">ล่าสุด</output>
+            <button class="btn" id="v3now" type="button">ล่าสุด</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-h"><div><h2 id="tNow">ผิวบนใบวันนี้</h2><p class="sub" id="sNow"></p></div><div class="legend" id="lNow"></div></div>
+          <div class="chart" id="chNow"></div>
+        </section>
+      </section>
+
+      <!-- ===== ย้อนหลัง ===== -->
+      <section class="view" data-view="history" aria-label="ย้อนหลัง" hidden>
+        <div class="toolbar">
+          <div class="seg" id="rangeSeg" role="group" aria-label="ช่วงเวลา">
+            <button data-r="1" aria-selected="true">วันนี้</button>
+            <button data-r="3" aria-selected="false">3 วัน</button>
+            <button data-r="7" aria-selected="false">7 วัน</button>
+            <button data-r="30" aria-selected="false">30 วัน</button>
+          </div>
+          <p class="coverage" id="coverage"></p>
+          <button class="btn" id="btnCsv" type="button">ดาวน์โหลด CSV</button>
+        </div>
+        <div class="tabs" id="tabSeg" role="tablist" aria-label="หัวข้อ">
+          <button role="tab" data-t="heat" aria-selected="true">ความร้อนใบ</button>
+          <button role="tab" data-t="delta" aria-selected="false">ใบเทียบอากาศ</button>
+          <button role="tab" data-t="env" aria-selected="false">อากาศและดิน</button>
+        </div>
+
+        <div class="tabpane" data-pane="heat">
+          <section class="panel">
+            <div class="panel-h"><div><h2 id="tMain">อุณหภูมิใบเทียบอากาศ</h2><p class="sub" id="sMain"></p></div>
+              <div class="chart-ctl">
+                <div class="seg" id="surfaceSeg" role="group" aria-label="ด้านใบ">
+                  <button data-s="top" aria-selected="true">บนใบ</button>
+                  <button data-s="under" aria-selected="false">ใต้ใบ</button>
+                </div>
+                <div class="seg" id="statSeg" role="group" aria-label="ค่าที่แสดง">
+                  <button data-m="avg" aria-selected="true">เฉลี่ย</button>
+                  <button data-m="max" aria-selected="false">สูงสุด</button>
+                </div>
+              </div>
+            </div>
+            <div class="legend" id="lMain"></div>
+            <div class="chart" id="chMain"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-h"><div><h2>สรุปสถิติรายใบ</h2><p class="sub" id="sStats"></p></div></div>
+            <div class="table-wrap"><table id="stats"></table></div>
+          </section>
+          <section class="panel">
+            <div class="panel-h"><div><h2 id="tHeat">นาทีใบร้อนรายวัน</h2><p class="sub">นาทีสะสมต่อวันที่ตัวเครื่องนับจากการอ่านทุก 10 วินาที</p></div></div>
+            <div class="chart" id="chHeat"></div>
+          </section>
+        </div>
+
+        <div class="tabpane" data-pane="delta" hidden>
+          <section class="panel">
+            <div class="panel-h"><div><h2 id="tDelta">ใต้ใบเทียบอากาศ</h2><p class="sub">เฉลี่ยใต้ใบ 4 ใบ ลบอุณหภูมิอากาศจาก SHT31 แถบสีคือ 11:00–14:00</p></div></div>
+            <div class="chart" id="chDelta"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-h"><div><h2 id="tMid">ใต้ใบ − อากาศ ช่วงกลางวัน</h2><p class="sub" id="sMid"></p></div></div>
+            <div class="chart" id="chMid"></div>
+          </section>
+          <p class="note">ยังไม่มีเกณฑ์ตัดสินความเครียดน้ำ ค่านี้เป็นข้อมูลฐานสำหรับเปรียบเทียบการเปลี่ยนแปลงของต้นเดียวกัน</p>
+        </div>
+
+        <div class="tabpane" data-pane="env" hidden>
+          <div class="grid">
+            <section class="panel s6"><div class="panel-h"><div><h2>อุณหภูมิอากาศ</h2></div><div class="legend" id="lAir"></div></div><div class="chart" id="chAir"></div></section>
+            <section class="panel s6"><div class="panel-h"><div><h2>ความชื้นอากาศ</h2></div></div><div class="chart" id="chRh"></div></section>
+            <section class="panel s6"><div class="panel-h"><div><h2>VPD</h2></div></div><div class="chart" id="chVpd"></div></section>
+            <section class="panel s6"><div class="panel-h"><div><h2>ความเข้มแสง</h2></div></div><div class="chart" id="chLux"></div></section>
+            <section class="panel s6"><div class="panel-h"><div><h2>อุณหภูมิดิน</h2></div></div><div class="chart" id="chSoil"></div></section>
+            <section class="panel s6"><div class="panel-h"><div><h2>แรงดันแบตเตอรี่</h2><p class="sub">ค่าขณะชาร์จสูงกว่าความจุจริง</p></div></div><div class="chart" id="chBat"></div></section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== บันทึก ===== -->
+      <section class="view" data-view="notes" aria-label="บันทึก" hidden>
+        <div class="grid">
+          <section class="panel s5">
+            <div class="panel-h"><div><h2>เพิ่มบันทึกอาการ</h2><p class="sub">แสดงเป็นหมุดบนกราฟอุณหภูมิใบ</p></div></div>
+            <form id="noteForm" class="note-form">
+              <label>วันเวลา<input type="datetime-local" id="nDate" required></label>
+              <label>อาการที่พบ<textarea id="nText" rows="3" placeholder="เช่น ใบ 2 ขอบเริ่มไหม้" required></textarea></label>
+              <label>รูปใบ (ไม่บังคับ)<input type="file" id="nImg" accept="image/*"></label>
+              <button class="btn primary" type="submit">เพิ่มบันทึก</button>
+            </form>
+          </section>
+          <section class="panel s7">
+            <div class="panel-h"><div><h2>บันทึกที่ผ่านมา</h2><p class="sub">เก็บในเบราว์เซอร์นี้เท่านั้น</p></div></div>
+            <ul class="notes" id="notes"></ul>
+          </section>
+        </div>
+      </section>
+
+      <!-- ===== อุปกรณ์ ===== -->
+      <section class="view" data-view="device" aria-label="อุปกรณ์" hidden>
+        <div class="grid">
+          <section class="panel s8">
+            <div class="panel-h"><div><h2 id="tProbe">หัววัด NTC 9 ช่อง</h2><p class="sub" id="sTable"></p></div></div>
+            <div class="table-wrap"><table id="tbl"></table></div>
+          </section>
+          <section class="panel s4">
+            <div class="panel-h"><div><h2>เครื่อง ESP32</h2></div></div>
+            <div class="kv" id="devInfo"></div>
+          </section>
+
+          <section class="panel s7">
+            <div class="panel-h"><div><h2>สอบเทียบหัววัด NTC</h2><p class="sub" id="calStatus"></p></div></div>
+            <ol class="steps">
+              <li>กันน้ำที่หัววัด แล้วจุ่มทั้ง 9 หัวในน้ำภาชนะเดียวกัน</li>
+              <li>คนน้ำและรออย่างน้อย 5 นาทีให้อุณหภูมินิ่ง</li>
+              <li>กดเริ่ม ระบบจะเก็บค่าหลายรอบแล้วคำนวณค่าชดเชยให้ตรวจก่อนบันทึก</li>
+            </ol>
+            <div class="cal-form">
+              <label>อุณหภูมิจากเทอร์มอมิเตอร์อ้างอิง (°C, ไม่บังคับ)<input type="number" id="calRef" step="0.01" min="0" max="70" placeholder="เว้นว่าง = ใช้ค่าเฉลี่ยของทุกหัว"></label>
+              <label>จำนวนรอบที่เก็บ<select id="calN"><option value="6">6 รอบ</option><option value="10">10 รอบ</option><option value="20">20 รอบ</option></select></label>
+              <button class="btn primary" type="button" id="calStart">เริ่มสอบเทียบ</button>
+              <button class="btn" type="button" id="calCancel" hidden>ยกเลิก</button>
+            </div>
+            <progress id="calProg" max="6" value="0" hidden></progress>
+            <p class="muted" id="calMsg" role="status"></p>
+            <div class="table-wrap"><table id="calTable"></table></div>
+            <button class="btn primary" type="button" id="calSave" hidden>บันทึกค่าชดเชย</button>
+          </section>
+          <section class="panel s5">
+            <div class="panel-h"><div><h2>ค่าของอุปกรณ์</h2><p class="sub">บันทึกไปที่ Firebase ให้ ESP32 อ่าน ไม่ต้องอัปโหลดโค้ดใหม่</p></div></div>
+            <form id="devForm">
+              <div id="devFields"></div>
+              <button class="btn primary" type="submit" style="margin-top:14px">บันทึกค่าอุปกรณ์</button>
+              <p class="muted" id="devMsg" role="status" style="margin-top:8px"></p>
+            </form>
+          </section>
+
+          <section class="panel s12">
+            <div class="panel-h"><div><h2>วิธีวัดและข้อจำกัด</h2><p class="sub">ใช้ประกอบการอ่านผลและการรายงาน</p></div></div>
+            <div class="table-wrap"><table id="methods"></table></div>
+            <ul class="limits">
+              <li>อ่านเซนเซอร์ทุก 10 วินาที ประวัติเป็นค่าเฉลี่ยและค่าสูงสุดของแต่ละรอบบันทึก</li>
+              <li>VPD = 0.6108 × exp(17.27·Ta / (Ta + 237.3)) × (1 − RH/100) หน่วย kPa</li>
+              <li>หัววัดบนผิวใบที่โดนแดดตรงอาจร้อนกว่าผิวใบจริง ควรตรวจเทียบกับเครื่องวัดอินฟราเรด</li>
+              <li>ค่า NTC อ่านด้วย ADC ในตัว ESP32 ความแม่นยำสัมบูรณ์ยังไม่ได้ประเมิน การสอบเทียบจุดเดียวแก้ได้เฉพาะค่าเหลื่อมใกล้อุณหภูมินั้น</li>
+            </ul>
+          </section>
+        </div>
+      </section>
+
+      <!-- ===== ตั้งค่า (ไอคอนเฟือง) ===== -->
+      <section class="view" data-view="settings" aria-label="ตั้งค่า" hidden>
+        <div class="grid">
+          <section class="panel s8">
+            <div class="panel-h"><div><h2>เกณฑ์บนหน้าจอ</h2><p class="sub">เปลี่ยนแล้วปรับทันที เก็บในเบราว์เซอร์นี้ เกณฑ์เสี่ยงไหม้แก้ที่หน้าอุปกรณ์</p></div>
+              <button class="btn" id="btnReset" type="button">คืนค่าเริ่มต้น</button></div>
+            <div id="setFields" class="set-fields"></div>
+          </section>
+          <section class="panel s4">
+            <div id="liveTools" hidden>
+              <div class="panel-h"><div><h2>บัญชี</h2></div></div>
+              <button class="btn" id="btnLogout" type="button">ออกจากระบบ</button>
+            </div>
+            <div id="demoTools" hidden>
+              <div class="panel-h"><div><h2>โหมดจำลอง</h2></div></div>
+              <label class="fld stack">จำลองอุปกรณ์หยุดส่งข้อมูล
+                <select id="staleSel">
+                  <option value="0">ไม่หยุด (ปกติ)</option>
+                  <option value="5">หยุด 5 นาที (เหลือง)</option>
+                  <option value="45">หยุด 45 นาที (แดง)</option>
+                </select>
+              </label>
+            </div>
+          </section>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="data.js"></script>
+<script src="charts.js"></script>
+<script src="leaf3d.js"></script>
+<script src="weather.js"></script>
+<script src="gauges.js"></script>
+<script src="views.js"></script>
+<script src="calibrate.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
