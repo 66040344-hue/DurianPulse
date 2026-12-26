@@ -109,13 +109,14 @@ const Calib = (() => {
     if (!result) return;
     const now = Math.floor(Date.now() / 1000);
     const offset = Object.fromEntries(result.stats.map(s => [s.k, s.next]));
+    const prev = offsetsOf(Object.fromEntries(result.stats.map(s => [s.k, s.old])));
     const cal = { ts: now, n: result.n, water: r2(result.ref), spread: r2(result.spread), manual: false };
     $('calMsg').textContent = 'กำลังบันทึก…';
     try {
-      await saveDeviceConfig({ offset, offset_ts: now, cal });
-      addNote(Date.now(), `สอบเทียบ NTC ที่ ${cal.water}°C`);
+      // cal_log เก็บค่าก่อนและหลัง แสดงเป็นหมุดบนกราฟ ให้รู้ว่าช่วงไหนหัววัดแช่น้ำและค่าชดเชยเปลี่ยนเมื่อไร
+      const warn = await saveDeviceConfig({ offset, offset_ts: now, cal }, { ...cal, thermo: result.usedRef, offset, prev });
       clearResult();
-      $('calMsg').textContent = DEMO ? 'บันทึกในโหมดจำลองแล้ว' : 'บันทึกแล้ว เครื่องจะใช้ค่าใหม่ภายใน 5 นาที ค่าช่วงที่แช่น้ำยังอยู่ในประวัติ';
+      $('calMsg').textContent = (DEMO ? 'บันทึกในโหมดจำลองแล้ว' : 'บันทึกแล้ว เครื่องจะใช้ค่าใหม่ภายใน 5 นาที ค่าช่วงที่แช่น้ำยังอยู่ในประวัติ') + (warn ? NOLOG_TEXT : '');
     } catch (e) {
       $('calMsg').textContent = 'บันทึกไม่ได้: ' + e.message;
     }

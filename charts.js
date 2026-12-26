@@ -29,21 +29,37 @@ const extent = (...arrs) => {
   return [lo, hi];
 };
 
+/* o: { height, x0, x1, times[], axes:{l,r?}, series[], lines?, zones?, bands?, gaps?, markers?, onPick?, hint?, dateOnly?, aria }
+   zones   [{y, label, cls}] เขตเกณฑ์: แถบจางจากเส้นเกณฑ์ขึ้นไปถึงขอบบน ซ้อนกันจึงเข้มขึ้นตามระดับ
+   gaps    [[เริ่ม, จบ]] ช่วงที่ไม่มีข้อมูล แรเงาลาย
+   markers [{t, text, kind: 'note'|'cal'}] แสดงในกล่องค่าเมื่อชี้หรือแตะใกล้เวลานั้น
+   onPick  (i) => ... เรียกเมื่อคลิก/แตะจุดข้อมูล */
 function drawChart(host, o) {
   if (!host.clientWidth) return;               // อยู่ในหน้าที่ซ่อนอยู่ — วาดตอนเปิดหน้านั้น
-  const W =Math.max(280, host.clientWidth), H = o.height;
+  const W = Math.max(280, host.clientWidth), H = o.height;
   const hasR = !!o.axes.r;
   const m = { l: 50, r: hasR ? 50 : 16, t: 22, b: 28 };
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const X = t => m.l + (t - o.x0) / (o.x1 - o.x0) * iw;
+  const iw = W - m.l - m.r, ih = H - m.t - m.b, span = o.x1 - o.x0;
+  const X = t => m.l + (t - o.x0) / span * iw;
   const mkY = ax => v => m.t + ih - (v - ax.min) / (ax.max - ax.min) * ih;
   const YL = mkY(o.axes.l), YR = hasR ? mkY(o.axes.r) : null;
   const id = host.id;
-  let s = `<defs><clipPath id="cp-${id}"><rect x="${m.l}" y="${m.t - 4}" width="${iw}" height="${ih + 8}"/></clipPath></defs>`;
+  let s = `<defs><clipPath id="cp-${id}"><rect x="${m.l}" y="${m.t - 4}" width="${iw}" height="${ih + 8}"/></clipPath>` +
+    `<pattern id="hatch-${id}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch" x1="0" y1="0" x2="0" y2="5"/></pattern></defs>`;
 
   (o.bands || []).forEach(b => {
     const a = Math.max(X(b[0]), m.l), z = Math.min(X(b[1]), m.l + iw);
     if (z > a) s += `<rect class="band" x="${a.toFixed(1)}" y="${m.t}" width="${(z - a).toFixed(1)}" height="${ih}"/>`;
+  });
+  const zoneY = (o.zones || []).map(z => ({ ...z, py: YL(z.y) })).filter(z => z.py > m.t && z.py <= m.t + ih);
+  zoneY.forEach(z => { s += `<rect class="zone ${z.cls}" x="${m.l}" y="${m.t}" width="${iw}" height="${(z.py - m.t).toFixed(1)}"/>`; });
+  // ช่วงข้อมูลขาด กว้างอย่างน้อย 2px ให้เห็นได้แม้ดูช่วงยาว
+  (o.gaps || []).forEach(([ga, gb]) => {
+    if (X(gb) < m.l || X(ga) > m.l + iw) return;
+    let a = Math.max(X(ga), m.l), z = Math.min(X(gb), m.l + iw);
+    if (z - a < 2) { const c = (a + z) / 2; a = c - 1; z = c + 1; }
+    const box = `x="${a.toFixed(1)}" y="${m.t}" width="${(z - a).toFixed(1)}" height="${ih}"`;
+    s += `<rect class="gap-bg" ${box}/><rect ${box} fill="url(#hatch-${id})"/>`;
   });
   niceTicks(o.axes.l.min, o.axes.l.max).forEach(v => {
     const y = YL(v).toFixed(1);
@@ -89,41 +105,79 @@ function drawChart(host, o) {
     body += `<path class="ln" style="stroke:${sr.color};stroke-width:${sr.w || 2};${sr.dash ? 'stroke-dasharray:' + sr.dash : ''}" d="${d}"/>`;
   });
   s += `<g clip-path="url(#cp-${id})">${body}</g>`;
+  // ป้ายเกณฑ์วางทับเส้นข้อมูล มีขอบสีพื้นให้อ่านออก
+  zoneY.forEach(z => {
+    const y = z.py.toFixed(1);
+    s += `<line class="zline ${z.cls}" x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}"/><text class="zlabel" x="${m.l + iw - 6}" y="${(z.py - 5).toFixed(1)}" text-anchor="end">${z.label}</text>`;
+  });
 
-  (o.markers || []).forEach(mk => {
-    if (mk.t < o.x0 || mk.t > o.x1) return;
+  const marks = (o.markers || []).filter(mk => mk.t >= o.x0 && mk.t <= o.x1);
+  marks.forEach(mk => {
     const x = X(mk.t).toFixed(1);
-    s += `<g class="mk"><line x1="${x}" x2="${x}" y1="${m.t + 6}" y2="${m.t + ih}"/><path d="M${x - 6} ${m.t - 8}h12l-6 12z"/><title>${esc(mk.text)}</title></g>`;
+    s += mk.kind === 'cal'
+      ? `<g class="mk cal"><line x1="${x}" x2="${x}" y1="${m.t}" y2="${m.t + ih}"/><path d="M${x} ${m.t - 10}l5 5-5 5-5-5z"/></g>`
+      : `<g class="mk"><line x1="${x}" x2="${x}" y1="${m.t + 6}" y2="${m.t + ih}"/><path d="M${x - 6} ${m.t - 8}h12l-6 12z"/></g>`;
   });
   s += `<line class="xh" id="xh-${id}" y1="${m.t}" y2="${m.t + ih}" style="display:none"/>`;
   o.series.forEach((sr, k) => { s += `<circle class="pt" id="pt-${id}-${k}" r="4.5" style="fill:${sr.color};display:none"/>`; });
-  s += `<rect id="ov-${id}" x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/>`;
+  // พื้นที่รับการชี้ คลุมแถบหมุดด้านบนด้วย
+  s += `<rect id="ov-${id}" x="${m.l}" y="${m.t - 12}" width="${iw}" height="${ih + 12}" fill="transparent"/>`;
 
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(o.aria || '')}">${s}</svg><div class="tip" id="tip-${id}" hidden></div>`;
+  host.classList.toggle('pick', !!o.onPick);
 
-  // hover / touch
+  // ชี้ด้วยเมาส์ หรือแตะ/ลากด้วยนิ้ว (นิ้วยกแล้วกล่องค่ายังอยู่ จนแตะที่อื่น)
   const ov = $(`ov-${id}`), tip = $(`tip-${id}`), xh = $(`xh-${id}`);
   const hide = () => { tip.hidden = true; xh.style.display = 'none'; o.series.forEach((_, k) => $(`pt-${id}-${k}`).style.display = 'none'); };
-  ov.addEventListener('pointerleave', hide);
-  ov.addEventListener('pointermove', e => {
-    const x = e.clientX - ov.getBoundingClientRect().left + m.l;
-    const t = o.x0 + (x - m.l) / iw * (o.x1 - o.x0);
+  const timeAt = e => { const b = ov.getBoundingClientRect(); return o.x0 + (e.clientX - b.left) / b.width * span; };
+  const nearest = t => {
+    if (!T.length) return -1;
     let lo = 0, hi = T.length - 1;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (T[mid] < t) lo = mid + 1; else hi = mid; }
     let i = lo; if (i > 0 && Math.abs(T[i - 1] - t) < Math.abs(T[i] - t)) i--;
-    if (!T.length || Math.abs(T[i] - t) > (o.x1 - o.x0) / iw * 24 + STEP * 6) return hide();
-    const cx = X(T[i]);
+    return Math.abs(T[i] - t) > span / iw * 24 + STEP * 6 ? -1 : i;
+  };
+  const tol = span / iw * 16;
+  const when = t => o.dateOnly ? dmon(t) : `${dmon(t)} ${hhmm(t)}`;
+  function show(e) {
+    const t = timeAt(e), i = nearest(t);
+    const near = marks.filter(mk => Math.abs(mk.t - t) <= tol).slice(0, 3);
+    if (i < 0 && !near.length) return hide();
+    const at = i >= 0 ? T[i] : near[0].t, cx = X(at);
     xh.setAttribute('x1', cx); xh.setAttribute('x2', cx); xh.style.display = '';
     let rows = '';
     o.series.forEach((sr, k) => {
-      const pt = $(`pt-${id}-${k}`), v = sr.v[i];
-      if (v == null) { pt.style.display = 'none'; rows += `<div><span><i style="background:${sr.color}"></i>${sr.name}</span><span class="muted">ไม่มีข้อมูล</span></div>`; return; }
+      const pt = $(`pt-${id}-${k}`), v = i >= 0 ? sr.v[i] : null;
+      if (v == null) {
+        pt.style.display = 'none';
+        if (i >= 0) rows += `<div><span><i style="background:${sr.color}"></i>${sr.name}</span><span class="muted">ไม่มีข้อมูล</span></div>`;
+        return;
+      }
       pt.setAttribute('cx', cx); pt.setAttribute('cy', (sr.axis === 'r' ? YR : YL)(v)); pt.style.display = '';
       rows += `<div><span><i style="background:${sr.color}"></i>${sr.name}</span><b>${sr.fmt(v)}</b></div>`;
     });
-    tip.innerHTML = `<b>${dmon(T[i])} ${hhmm(T[i])}</b>${rows}`;
+    near.forEach(mk => {
+      rows += `<p class="tn${mk.kind === 'cal' ? ' cal' : ''}"><span>${mk.kind === 'cal' ? '◆' : '▼'} ${hhmm(mk.t)}</span> ${esc(mk.text)}</p>`;
+    });
+    if (i >= 0 && o.onPick && o.hint) rows += `<p class="hint">${o.hint}</p>`;
+    tip.innerHTML = `<b>${when(at)}</b>${rows}`;
     tip.hidden = false;
     const tw = tip.offsetWidth;
-    tip.style.left = (cx + 14 + tw > W ? cx - 14 - tw : cx + 14) + 'px';
-  });
+    tip.style.left = Math.max(0, cx + 14 + tw > W ? cx - 14 - tw : cx + 14) + 'px';
+  }
+  ov.addEventListener('pointermove', show);
+  ov.addEventListener('pointerdown', show);
+  ov.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hide(); });
+  if (o.onPick) ov.addEventListener('click', e => { const i = nearest(timeAt(e)); if (i >= 0) o.onPick(i); });
 }
+
+/* แตะนอกกราฟ ซ่อนกล่องค่าของกราฟอื่นที่ค้างอยู่ (สำหรับจอสัมผัส) */
+document.addEventListener('pointerdown', e => {
+  const own = e.target.closest ? e.target.closest('.chart') : null;
+  document.querySelectorAll('.chart').forEach(c => {
+    if (c === own) return;
+    const tip = c.querySelector('.tip');
+    if (tip) tip.hidden = true;
+    c.querySelectorAll('.xh, .pt[id]').forEach(el => { el.style.display = 'none'; });
+  });
+});

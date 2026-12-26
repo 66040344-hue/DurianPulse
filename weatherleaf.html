@@ -6,13 +6,14 @@
 <title>Weather Leaf · สวนทุเรียน</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai+Looped:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-view="now">
 
 <div class="login" id="login" hidden>
   <section class="panel">
+    <span class="mark" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15M5 19l8-8"/></svg></span>
     <div class="panel-h"><div><h2>เข้าสู่ระบบ Weather Leaf</h2><p class="sub">ใช้บัญชีผู้ดูที่สร้างใน Firebase Authentication</p></div></div>
     <form id="loginForm" class="note-form">
       <label>อีเมล<input type="email" id="email" autocomplete="username" required></label>
@@ -64,16 +65,12 @@
 
       <!-- ===== ตอนนี้ ===== -->
       <section class="view" data-view="now" aria-label="ตอนนี้">
-        <dl class="station" id="station"></dl>
-        <div class="alerts" id="alerts" role="status"></div>
-
-        <section class="ws" id="ws" data-p="noon" aria-label="สถานีอากาศในสวน">
-          <div class="ws-box">
-            <div class="ws-scene" id="wsScene"></div>
-            <div class="ws-when"><h2 id="wsName"></h2><p id="wsClock"></p></div>
-            <div class="env" id="env"></div>
-          </div>
+        <section class="verdict" id="verdict" data-s="mute" aria-label="สรุปตอนนี้">
+          <span class="v-ico" id="vIco" aria-hidden="true"></span>
+          <div class="v-main" role="status"><h2 id="vHead">กำลังโหลดข้อมูล</h2><p id="vSub"></p></div>
+          <dl class="v-facts" id="vFacts"></dl>
         </section>
+        <div class="alerts" id="alerts" role="status"></div>
 
         <div class="section-h">
           <h2>ใบทั้ง 4</h2>
@@ -115,6 +112,16 @@
           </div>
         </section>
 
+        <section class="ws" id="ws" data-p="noon" aria-label="สถานีอากาศในสวน">
+          <div class="ws-box">
+            <div class="ws-scene" id="wsScene"></div>
+            <div class="ws-when"><h2 id="wsName"></h2><p id="wsClock"></p></div>
+            <div class="env" id="env"></div>
+          </div>
+        </section>
+
+        <dl class="station" id="station"></dl>
+
         <section class="panel">
           <div class="panel-h"><div><h2 id="tNow">ผิวบนใบวันนี้</h2><p class="sub" id="sNow"></p></div><div class="legend" id="lNow"></div></div>
           <div class="chart" id="chNow"></div>
@@ -124,14 +131,49 @@
       <!-- ===== ย้อนหลัง ===== -->
       <section class="view" data-view="history" aria-label="ย้อนหลัง" hidden>
         <div class="toolbar">
-          <div class="seg" id="rangeSeg" role="group" aria-label="ช่วงเวลา">
-            <button data-r="1" aria-selected="true">วันนี้</button>
+          <div class="seg" id="rangeSeg" role="group" aria-label="ความยาวช่วง">
+            <button data-r="1" aria-selected="true">1 วัน</button>
             <button data-r="3" aria-selected="false">3 วัน</button>
             <button data-r="7" aria-selected="false">7 วัน</button>
             <button data-r="30" aria-selected="false">30 วัน</button>
           </div>
+          <div class="datenav" role="group" aria-label="เลื่อนช่วงวันที่">
+            <button class="icon-btn" id="hPrev" type="button" aria-label="ช่วงก่อนหน้า" title="ช่วงก่อนหน้า"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+            <button class="datepick" id="hPick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="rp" title="เลือกช่วงวันที่จากปฏิทิน">
+              <span class="wlabel" id="hLabel"></span>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7ZM4 10h16M8 3v4M16 3v4"/></svg>
+            </button>
+            <button class="icon-btn" id="hNext" type="button" aria-label="ช่วงถัดไป" title="ช่วงถัดไป"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+            <button class="btn" id="hLatest" type="button" hidden>ล่าสุด</button>
+
+            <div class="rp-back" id="rpBack" hidden></div>
+            <div class="rp" id="rp" role="dialog" aria-modal="true" aria-labelledby="rpTitle" hidden>
+              <div class="rp-head">
+                <button class="icon-btn" id="rpPrev" type="button" aria-label="เดือนก่อนหน้า"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+                <h3 id="rpTitle" aria-live="polite"></h3>
+                <button class="icon-btn" id="rpNext" type="button" aria-label="เดือนถัดไป"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+              </div>
+              <div class="rp-quick">
+                <button class="btn" type="button" data-q="this">เดือนนี้</button>
+                <button class="btn" type="button" data-q="last">เดือนที่แล้ว</button>
+              </div>
+              <div class="rp-wd" aria-hidden="true"><span>อา</span><span>จ</span><span>อ</span><span>พ</span><span>พฤ</span><span>ศ</span><span>ส</span></div>
+              <div class="rp-grid" id="rpGrid"></div>
+              <div class="rp-foot">
+                <p id="rpHint" aria-live="polite"></p>
+                <button class="btn" id="rpClose" type="button">ปิด</button>
+              </div>
+            </div>
+          </div>
+          <button class="btn csv" id="btnCsv" type="button" title="ดาวน์โหลดข้อมูลช่วงนี้เป็น CSV"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 20h14"/></svg><span>CSV</span></button>
+        </div>
+        <div class="datastat" aria-live="polite">
           <p class="coverage" id="coverage"></p>
-          <button class="btn" id="btnCsv" type="button">ดาวน์โหลด CSV</button>
+          <details class="gaps" id="gaps" hidden><summary id="gapSum"></summary><ul id="gapList"></ul></details>
+        </div>
+        <div class="empty-card" id="histEmpty" role="status" hidden>
+          <div><h2 id="emptyT"></h2><p id="emptyS"></p></div>
+          <button class="btn" id="emptyGo" type="button" hidden></button>
         </div>
         <div class="tabs" id="tabSeg" role="tablist" aria-label="หัวข้อ">
           <button role="tab" data-t="heat" aria-selected="true">ความร้อนใบ</button>
@@ -161,14 +203,14 @@
             <div class="table-wrap"><table id="stats"></table></div>
           </section>
           <section class="panel">
-            <div class="panel-h"><div><h2 id="tHeat">นาทีใบร้อนรายวัน</h2><p class="sub">นาทีสะสมต่อวันที่ตัวเครื่องนับจากการอ่านทุก 10 วินาที</p></div></div>
+            <div class="panel-h"><div><h2 id="tHeat">นาทีใบร้อนรายวัน</h2><p class="sub">นาทีสะสมต่อวันที่ตัวเครื่องนับจากการอ่านทุก 10 วินาที กดจุดเพื่อดูวันนั้น</p></div></div>
             <div class="chart" id="chHeat"></div>
           </section>
         </div>
 
         <div class="tabpane" data-pane="delta" hidden>
           <section class="panel">
-            <div class="panel-h"><div><h2 id="tDelta">ใต้ใบเทียบอากาศ</h2><p class="sub">เฉลี่ยใต้ใบ 4 ใบ ลบอุณหภูมิอากาศจาก SHT31 แถบสีคือ 11:00–14:00</p></div></div>
+            <div class="panel-h"><div><h2 id="tDelta">ใต้ใบเทียบอากาศ</h2><p class="sub">เฉลี่ยใต้ใบ 4 ใบ ลบอุณหภูมิอากาศจาก SHT31 แถบสีคือ 11:00–14:00</p></div><div class="legend" id="lDelta"></div></div>
             <div class="chart" id="chDelta"></div>
           </section>
           <section class="panel">
@@ -179,6 +221,7 @@
         </div>
 
         <div class="tabpane" data-pane="env" hidden>
+          <div class="legend" id="lEnv"></div>
           <div class="grid">
             <section class="panel s6"><div class="panel-h"><div><h2>อุณหภูมิอากาศ</h2></div><div class="legend" id="lAir"></div></div><div class="chart" id="chAir"></div></section>
             <section class="panel s6"><div class="panel-h"><div><h2>ความชื้นอากาศ</h2></div></div><div class="chart" id="chRh"></div></section>
@@ -197,13 +240,14 @@
             <div class="panel-h"><div><h2>เพิ่มบันทึกอาการ</h2><p class="sub">แสดงเป็นหมุดบนกราฟอุณหภูมิใบ</p></div></div>
             <form id="noteForm" class="note-form">
               <label>วันเวลา<input type="datetime-local" id="nDate" required></label>
-              <label>อาการที่พบ<textarea id="nText" rows="3" placeholder="เช่น ใบ 2 ขอบเริ่มไหม้" required></textarea></label>
-              <label>รูปใบ (ไม่บังคับ)<input type="file" id="nImg" accept="image/*"></label>
-              <button class="btn primary" type="submit">เพิ่มบันทึก</button>
+              <label>อาการที่พบ<textarea id="nText" rows="3" maxlength="1000" placeholder="เช่น ใบ 2 ขอบเริ่มไหม้" required></textarea></label>
+              <button class="btn primary" type="submit" id="nSave">เพิ่มบันทึก</button>
+              <p class="muted" id="nMsg" role="status"></p>
             </form>
           </section>
           <section class="panel s7">
-            <div class="panel-h"><div><h2>บันทึกที่ผ่านมา</h2><p class="sub">เก็บในเบราว์เซอร์นี้เท่านั้น</p></div></div>
+            <div class="panel-h"><div><h2>บันทึกที่ผ่านมา</h2><p class="sub" id="notesSub">เก็บบน Firebase เห็นได้ทุกเครื่องที่เข้าสู่ระบบ รวมการเปลี่ยนค่าชดเชย NTC กดวันที่เพื่อดูกราฟวันนั้น</p></div></div>
+            <div class="migrate" id="noteMigrate" hidden><p id="migrateText"></p><button class="btn" id="btnMigrate" type="button">อัปขึ้นคลาวด์</button></div>
             <ul class="notes" id="notes"></ul>
           </section>
         </div>
@@ -300,6 +344,7 @@
 <script src="gauges.js"></script>
 <script src="views.js"></script>
 <script src="calibrate.js"></script>
+<script src="rangepicker.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

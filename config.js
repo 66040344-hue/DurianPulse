@@ -2,7 +2,7 @@
    สองค่านี้ไม่ใช่รหัสลับ (ความปลอดภัยอยู่ที่ database.rules.json)
    ห้ามใส่อีเมลหรือรหัสผ่านในไฟล์นี้ ให้กรอกในหน้าเข้าสู่ระบบ */
 window.WL_CONFIG = {
-  apiKey: '',       // เหมือน FIREBASE_API_KEY ใน secrets.h
-  databaseURL: '',  // เหมือน FIREBASE_DB_URL (ไม่มี / ท้าย)
-  deviceId: 'tree01',
+  apiKey: 'AIzaSyDhuFM0dEeWmGxB3t_oWlJCohJs7z0QYQQ',       // เหมือน FIREBASE_API_KEY ใน secrets.h
+  databaseURL: 'https://agritech-station-default-rtdb.asia-southeast1.firebasedatabase.app',  // เหมือน FIREBASE_DB_URL (ไม่มี / ท้าย)
+  deviceId: 'Station01',
 };
