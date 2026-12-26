@@ -1,0 +1,7 @@
+{
+  "database": { "rules": "firmware/database.rules.json" },
+  "hosting": {
+    "public": "dashboard",
+    "ignore": ["**/.*"]
+  }
+}

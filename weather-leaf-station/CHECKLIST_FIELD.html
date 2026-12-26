@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>เช็คลิสต์ก่อนไปสวน — Weather Leaf</title>
+<style>
+:root{
+  --bg:#edf0ec; --surface:#fff; --surface2:#f4f6f3; --text:#12211a; --muted:#52645a; --line:#d5ddd6;
+  --brand:#17503a; --brand-ink:#fff; --accent:#1f5fd6;
+  --ok-bg:#dcf0e2; --ok-fg:#0e5a31; --ok-dot:#2f9e5f;
+  --warn-bg:#fbefc4; --warn-fg:#664300; --warn-dot:#d29a10;
+  --bad-bg:#fbdcd8; --bad-fg:#8a1a11;
+  --auto-bg:#e3ecfb; --auto-fg:#173f94;
+  --r:8px;
+  --font:"IBM Plex Sans Thai","IBM Plex Sans","Noto Sans Thai","Leelawadee UI",Tahoma,system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0a110d; --surface:#121c16; --surface2:#18241d; --text:#e5efe9; --muted:#9db2a5; --line:#26362c;
+    --brand:#7fc8a0; --brand-ink:#08150e; --accent:#74a6ff;
+    --ok-bg:#12372a; --ok-fg:#86e3ad; --ok-dot:#3fbf79;
+    --warn-bg:#3a2f0e; --warn-fg:#f2cd6a; --warn-dot:#e3b032;
+    --bad-bg:#431a1a; --bad-fg:#ffa09a;
+    --auto-bg:#15264a; --auto-fg:#a9c6ff;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 var(--font)}
+.wrap{max-width:860px;margin:0 auto;padding:0 14px 80px}
+
+header.top{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 0 10px;border-bottom:1px solid var(--line)}
+h1{font-size:1.25rem;margin:0 0 2px;font-weight:700}
+.sub{color:var(--muted);font-size:.875rem;margin:0 0 8px}
+.bar{height:10px;background:var(--surface2);border:1px solid var(--line);border-radius:99px;overflow:hidden}
+.bar>i{display:block;height:100%;width:0;background:var(--brand);transition:width .25s}
+.barline{display:flex;justify-content:space-between;font-size:.8125rem;color:var(--muted);margin-top:4px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{font:inherit;font-size:.875rem;padding:6px 12px;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:6px;cursor:pointer}
+button:hover{border-color:var(--brand)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.ready{margin:14px 0;padding:12px 14px;border-radius:var(--r);border:1px solid var(--line);background:var(--warn-bg);color:var(--warn-fg);font-weight:600}
+.ready.ok{background:var(--ok-bg);color:var(--ok-fg)}
+.ready small{display:block;font-weight:400;margin-top:2px}
+
+.how{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin:14px 0;font-size:.9375rem}
+.how code,.hint code{background:var(--surface2);border:1px solid var(--line);border-radius:4px;padding:0 5px;font:.85em ui-monospace,Consolas,monospace;word-break:break-all}
+.how p{margin:.2rem 0}
+
+.group{margin:26px 0 8px;font-size:.8125rem;letter-spacing:.04em;color:var(--muted);font-weight:600;text-transform:none;border-bottom:2px solid var(--line);padding-bottom:4px}
+
+details.sec{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin:10px 0}
+details.sec>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:12px 14px;font-weight:600}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec>summary::before{content:"▸";color:var(--muted);transition:transform .15s}
+details.sec[open]>summary::before{transform:rotate(90deg)}
+.sec .name{flex:1}
+.sec .cnt{font-size:.8125rem;font-weight:500;color:var(--muted);white-space:nowrap}
+.sec .cnt.done{color:var(--ok-fg);background:var(--ok-bg);border-radius:99px;padding:1px 9px}
+.sec .desc{padding:0 14px 6px;color:var(--muted);font-size:.875rem;margin:0}
+
+ul{list-style:none;margin:0;padding:4px 0 6px}
+li.item{padding:8px 14px;border-top:1px solid var(--line)}
+li.item label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+li.item input[type=checkbox]{width:22px;height:22px;margin:2px 0 0;flex:none;accent-color:var(--brand)}
+li.item .t{flex:1}
+li.item.done .t span.tx{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--line)}
+.tag{display:inline-block;font-size:.6875rem;font-weight:600;border-radius:4px;padding:0 6px;margin-left:6px;vertical-align:1px;line-height:1.5}
+.tag.must{background:var(--bad-bg);color:var(--bad-fg)}
+.tag.auto{background:var(--auto-bg);color:var(--auto-fg)}
+.hint{display:block;color:var(--muted);font-size:.875rem;margin-top:2px}
+.note{margin:6px 0 0 32px}
+.note input{width:100%;max-width:420px;font:inherit;font-size:.875rem;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface2);color:var(--text)}
+body.hide-done li.item.done{display:none}
+
+footer{color:var(--muted);font-size:.8125rem;margin-top:28px}
+
+@media print{
+  header.top .tools,.how button{display:none}
+  header.top{position:static}
+  details.sec{break-inside:avoid;border-color:#999}
+  details.sec>*{display:block!important}
+  body{background:#fff;color:#000}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <h1>เช็คลิสต์ก่อนไปสวน — Weather Leaf</h1>
+  <p class="sub">ติ๊กเมื่อทำเสร็จและ<b>ตรวจแล้วจริง</b> ค่าที่ติ๊กและโน้ตจำไว้ในเบราว์เซอร์นี้ (เปิดไฟล์เดิมจากเครื่องเดิม)</p>
+  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="pbar"><i id="pfill"></i></div>
+  <div class="barline"><span id="ptext"></span><span id="ptext2"></span></div>
+  <div class="tools">
+    <button id="bHide" aria-pressed="false">ซ่อนข้อที่ติ๊กแล้ว</button>
+    <button id="bOpen">เปิดทุกหมวด</button>
+    <button id="bClose">ปิดทุกหมวด</button>
+    <button id="bPrint">พิมพ์</button>
+    <button id="bReset">ล้างทั้งหมด</button>
+  </div>
+</header>
+
+<div id="ready" class="ready" role="status"></div>
+
+<div class="how">
+  <p><b>ขั้นแรก</b> ให้เครื่องตรวจไฟล์ในโปรเจกต์ให้ก่อน (รายการที่มีป้าย <span class="tag auto">ตรวจอัตโนมัติ</span>) เปิด PowerShell ในโฟลเดอร์โปรเจกต์แล้วรัน</p>
+  <p><code id="cmd">node tools/preflight.js</code> <button id="bCopy">คัดลอกคำสั่ง</button></p>
+  <p>ถ้าขึ้น <b>FAIL</b> ให้แก้ก่อน ส่วน <b>WARN</b> คือให้คุณตัดสินใจเอง สิ่งที่เครื่องตรวจให้ไม่ได้ (ฮาร์ดแวร์, หน้างาน, ของที่ต้องขนไป) ต้องติ๊กเองด้านล่าง</p>
+  <p>ป้าย <span class="tag must">สำคัญ</span> = ถ้ายังไม่ได้ทำ ไม่ควรออกเดินทาง</p>
+</div>
+
+<div id="list"></div>
+
+<footer>
+  คู่มือประกอบ: <code>firmware/README.md</code> (ต่อสาย, สอบเทียบ, ทดสอบกู้ตัวเอง, OTA) · <code>DASHBOARD_SPEC.md</code> ข้อ 7 (ตรวจรับ Dashboard) · เฟิร์มแวร์และ Dashboard ยังไม่เคยทดสอบกับของจริงทั้งชุด ข้อในหมวด "ทดสอบบนโต๊ะ" จึงสำคัญ
+</footer>
+</div>
+
+<script>
+/* ---------------- เนื้อหา ----------------
+   m = สำคัญ (ไม่ควรออกเดินทางถ้ายังไม่ทำ)  a = ตรวจอัตโนมัติด้วย tools/preflight.js
+   n = ช่องจดค่า (placeholder)  h = คำอธิบายเพิ่ม */
+const DATA = [
+ { group: 'ก่อนออกจากบ้าน' },
+ { id:'web', name:'เว็บและ Firebase', desc:'Dashboard ต้องเห็นข้อมูลจริงบนมือถือ ก่อนที่จะมีเครื่องไปติดตั้ง', items:[
+  { id:'web1', m:1, a:1, t:'ใส่ค่า Firebase ใน secrets.h และ dashboard/config.js ครบและตรงกัน', h:'Web API Key และ Database URL ต้องเหมือนกันทั้งสองไฟล์' },
+  { id:'web2', m:1, t:'มีบัญชีใน Authentication 2 บัญชี (อุปกรณ์ และผู้ดู) และจดรหัสไว้ในที่ปลอดภัย', h:'ไม่เก็บรหัสในแชต, รูปหน้าจอ หรือ GitHub' },
+  { id:'web3', m:1, a:1, t:'database.rules.json ใส่ UID จริงครบ (ไม่มี DEVICE_UID / OWNER_UID เหลือ)', h:'UID คัดลอกจาก Authentication > Users คนละบัญชี' },
+  { id:'web4', m:1, t:'กด Publish rules ใน Firebase Console แล้ว และทดสอบใน Rules Playground', h:'บัญชีอุปกรณ์: เขียน latest/history ได้ เขียน config ไม่ได้ · ไม่ล็อกอิน: อ่านไม่ได้' },
+  { id:'web5', m:1, t:'นำ Dashboard ขึ้นเว็บแล้ว (firebase deploy --only hosting)', h:'อย่าใช้ firebase deploy เปล่า ๆ ถ้ายังไม่ได้ใส่ UID ในไฟล์ rules เพราะจะเขียนทับกฎจริง', n:'ลิงก์เว็บ Dashboard' },
+  { id:'web6', m:1, t:'เปิดลิงก์บนมือถือ (ไม่ใช่ไฟล์ในคอม) ล็อกอินด้วยบัญชีผู้ดูได้ และไม่มีแถบ "ข้อมูลจำลอง"' },
+  { id:'web7', a:1, t:'ถ้าใช้โฟลเดอร์ upload/ ขึ้นเว็บ: ไฟล์ตรงกับ dashboard/ และ upload/.../config.js ใส่ค่าแล้ว', h:'config.js ของ upload ยังว่างอยู่ตอนนี้ ต้องใส่ apiKey กับ databaseURL เอง' },
+  { id:'web8', m:1, t:'หน้า "อุปกรณ์" แสดงสถานะจากเครื่องจริงบนโต๊ะ (Wi-Fi, เปิดทำงาน, เฟิร์มแวร์) ไม่ใช่ข้อมูลจำลอง' },
+  { id:'web9', t:'ลองแก้ค่าจากหน้าอุปกรณ์ (เช่น รอบส่งเรียลไทม์) แล้วเครื่องเปลี่ยนตามภายใน 5 นาที', h:'พิสูจน์ว่าบัญชีผู้ดูเขียน config ได้' },
+  { id:'web10', t:'ดาวน์โหลด CSV จากหน้า "ย้อนหลัง" แล้วเปิดอ่านได้ ภาษาไทยไม่เพี้ยน' },
+  { id:'web11', m:1, t:'ตัดสินใจเรื่องแจ้งเตือน: ตอนนี้ยังไม่มีระบบแจ้งเตือน ต้องเปิดดูเอง', h:'ตกลงว่าใครเปิดดูวันละกี่ครั้ง ถ้าเครื่องหยุดส่ง จะรู้ช้าสุดกี่ชั่วโมง', n:'ใครดู / กี่ครั้งต่อวัน' },
+ ]},
+ { id:'fw', name:'โปรแกรมเฟิร์มแวร์', desc:'ค่าที่ต้องวัดจริงและการสำรองข้อมูล ก่อนอัปโหลดรุ่นที่จะลงสวน', items:[
+  { id:'fw1', m:1, a:1, t:'FW_VERSION ตรงกับรุ่นที่ตั้งใจลง และจดไว้ว่าเครื่องนี้ลงรุ่นไหน', n:'รุ่นที่ลง' },
+  { id:'fw2', m:1, a:1, t:'STALL_REBOOT_S เป็น 2 * 3600 (ไม่ใช่ค่าทดสอบ 300)' },
+  { id:'fw3', m:1, a:1, t:'มี OTA_KEY ใน secrets.h และ "จดสำรองไว้อีกที่" แล้ว', h:'เปลี่ยนคีย์หลังติดตั้งไม่ได้ เครื่องจะรับ OTA ไม่ได้ ต้องเสียบสาย ถ้าคีย์หายก็เท่ากับเสียบสายทุกครั้ง' },
+  { id:'fw4', m:1, t:'วัด R_FIXED (ตัวต้านทาน 4.7k) และแรงดันขา 32 ด้วยมัลติมิเตอร์ ใส่ใน config.h', n:'R_FIXED ที่วัด / แรงดันขา 32 (mV)' },
+  { id:'fw5', m:1, t:'NTC_BETA ตรงกับสเปกของ NTC ที่ใช้จริง', n:'ค่า β จากสเปก' },
+  { id:'fw6', m:1, t:'คอมไพล์ด้วย Board = ESP32 Dev Module, Partition = Minimal SPIFFS และอัปโหลดผ่านสาย USB', h:'ถ้าไม่เลือก Minimal SPIFFS ขนาดโปรแกรมจะเกินและอัปโหลดไม่ได้' },
+  { id:'fw7', m:1, t:'สำรอง WeatherLeaf.ino.bin และ secrets.h ของรุ่นที่ลงไว้ที่ปลอดภัย (ไม่ขึ้น GitHub)', h:'ไว้กู้เครื่องหรือย้อนรุ่นเมื่อเกิดปัญหา' },
+  { id:'fw8', t:'ลองรัน node tools/ota-pack.js pack ... ได้ไฟล์ .enc สำเร็จอย่างน้อย 1 ครั้ง', h:'รู้ว่ากระบวนการทำงานก่อนที่จะต้องใช้จริง' },
+  { id:'fw9', m:1, t:'DS3231 ติดตั้งและตั้งเวลาแล้ว (Serial ขึ้น [time] DS3231=ok) หรือตัดสินใจรับความเสี่ยงที่ไม่มี', h:'ไม่มี DS3231 + ไฟตก + เน็ตหลุดพร้อมกัน = ข้อมูลช่วงนั้นหาย ใช้แบต LIR2032 หรือถอดวงจรชาร์จถ้าใช้ CR2032' },
+ ]},
+ { id:'bench', name:'ทดสอบบนโต๊ะ', desc:'ยังไม่เคยทดสอบบนบอร์ดจริง ทุกข้อด้านล่างคือครั้งแรก อย่าข้าม', items:[
+  { id:'b1', m:1, t:'Serial Monitor: SHT31, BH1750 ขึ้น ok, DS18B20 พบ 1 ตัว และ NTC ทั้ง 9 ช่องมีค่า', h:'จับ NTC ทีละตัวให้ค่าขึ้นถูกช่อง ตรงตำแหน่งที่ตั้งใจ' },
+  { id:'b2', m:1, t:'ถอดสาย NTC 1 ตัว: Serial ขึ้น "สายหลุด/ลัดวงจร" และ Dashboard ไม่มีค่าช่องนั้น (ไม่ใช่ 0)' },
+  { id:'b3', m:1, t:'ค่าใน Dashboard "ตอนนี้" ตรงกับ Serial Monitor ภายใน 1–2 นาที' },
+  { id:'b4', m:1, t:'สอบเทียบ NTC ที่อุณหภูมิห้อง (น้ำถ้วยเดียว คนน้ำ รอ 5 นาที) จากหน้าอุปกรณ์' },
+  { id:'b5', m:1, t:'ตรวจซ้ำที่น้ำอุ่น ~45°C (เกณฑ์ใบร้อน) ผลต่างระหว่างหัวไม่เกิน ~0.3°C', h:'ถ้าเกิน ให้พิจารณาเพิ่ม ADS1115 ก่อนลงสวน เพราะค่า "ใต้ใบ − อากาศ" ต่างกันแค่ 1–3°C', n:'ผลต่างสูงสุดที่ 45°C' },
+  { id:'b6', m:1, t:'เน็ตหลุด: ปิดเราเตอร์ 20+ นาที เปิดใหม่ ข้อมูลช่วงที่หลุดกลับมาครบใน history' },
+  { id:'b7', m:1, t:'ทดสอบกู้ตัวเอง 4 ข้อ (firmware/README.md: ทดสอบการกู้ตัวเอง) แล้วคืนค่า STALL_REBOOT_S', h:'Wi-Fi หลุดนาน, รหัสผ่านผิด, รีบูตเพราะส่งไม่ออก, หัววัดนอกช่วง' },
+  { id:'b8', m:1, t:'ทดสอบ OTA 5 ข้อ (firmware/README.md หัวข้อ 8) โดยเฉพาะ: ไฟล์เสียถูกปฏิเสธ และรุ่นที่ใช้ไม่ได้ย้อนกลับเอง' },
+  { id:'b9', m:1, t:'เดินเครื่อง 72 ชม. บนแบตเตอรี่ + โซลาร์ที่จะใช้จริง: จำนวนบูตไม่เพิ่ม, reset ไม่ใช่ brownout/watchdog', n:'boots / heap_min หลัง 72 ชม.' },
+  { id:'b10', t:'ดู vbat ตอนเช้ามืดหลังคืนแรก แล้วประเมินว่าฝนตกกี่วันติดจึงแบตหมด', n:'vbat เช้ามืด / ประเมินวันสำรอง' },
+  { id:'b11', t:'กดปุ่ม BOOT (และปุ่มภายนอก) ค้าง 3 วินาที หน้าตั้งค่า Wi-Fi เปิดจากมือถือได้' },
+  { id:'b12', m:1, t:'ถอดไฟแล้วเสียบใหม่ เครื่องกลับมาส่งข้อมูลเอง ไม่ต้องกดอะไร' },
+ ]},
+ { id:'hw', name:'ฮาร์ดแวร์ที่ต้องเตรียม', desc:'ชิ้นส่วนและการประกอบที่กระทบความเสถียรของเฟิร์มแวร์', items:[
+  { id:'h1', m:1, t:'ประกอบวงจรบนแผ่นถาวร (ไม่ใช่เบรดบอร์ด) บัดกรีแน่น และถ่ายรูปก่อนปิดกล่อง' },
+  { id:'h2', m:1, t:'ตัวต้านทาน/ตัวเก็บประจุตามคู่มือ: SIG ของ MUX (4.7k + 100 nF), DS18B20 ดึงขึ้น 4.7k, ตัวแบ่งแบต 100k/18k' },
+  { id:'h3', m:1, t:'ใส่ตัวเก็บประจุ 100 nF ที่ขา 35 (วัดแบต) และ 470–1000 µF ใกล้ ESP32', h:'กัน brownout ตอน Wi-Fi ส่งแรง และให้ค่าแบตนิ่ง' },
+  { id:'h4', m:1, t:'ก่อนต่อ 12V เข้าวงจร วัดแรงดันที่ขา 35 ต้องต่ำกว่า 3.3 V (ราว 1.8 V ที่ 12V)', h:'ห้ามให้ 12V เข้าขา ESP32 โดยตรง', n:'แรงดันขา 35 ที่ 12V' },
+  { id:'h5', m:1, t:'กันน้ำหัว NTC ทั้ง 9 ตัว และแช่น้ำทดสอบแล้วค่ายังนิ่ง' },
+  { id:'h6', m:1, t:'ติดป้ายหมายเลขช่อง c0–c8 ที่สายทุกเส้น ตรงกับตารางในคู่มือ', h:'c0 บนใบ1, c1 ใต้ใบ1, c2 อากาศเหนือใบ1, c3/c4 ใบ2, c5/c6 ใบ3, c7/c8 ใบ4' },
+  { id:'h7', t:'SHT31 อยู่ในที่กำบังรังสีและระบายอากาศ, BH1750 หันขึ้นฟ้าไม่ถูกบัง' },
+  { id:'h8', t:'DS18B20 กันน้ำ และกำหนดความลึกที่ฝังในดิน', n:'ลึกกี่ ซม.' },
+  { id:'h9', m:1, t:'แผงโซลาร์ + ตัวควบคุมการชาร์จที่ตัดโหลดเมื่อแบตต่ำ + แบต 12V 9Ah ชาร์จเต็ม', h:'เครื่องไม่มีโหมดแบตต่ำ ต้องพึ่งตัวควบคุมการชาร์จ', n:'แบตตอนพักก่อนออกเดินทาง (V)' },
+  { id:'h10', m:1, t:'ฟิวส์ที่สายแบต และตัวแปลง 12V→5V/3.3V รับกระแสพอ', n:'กระแสเฉลี่ยที่วัดได้ (mA)' },
+  { id:'h11', m:1, t:'กล่อง IP65 + cable gland ทุกเส้น + ซิลิกาเจล และมีฝาบังแดดตรง', h:'ความร้อนในกล่องทำให้ค่า ADC เพี้ยนและแบตเสื่อมเร็ว' },
+  { id:'h12', t:'ต่อปุ่มกดภายนอกกันน้ำขนานกับปุ่ม BOOT (GPIO0 – GND) ไว้เปิดหน้าตั้งค่า Wi-Fi โดยไม่เปิดกล่อง', h:'ถ้าไม่ต่อ เครื่องยังเปิดหน้าตั้งค่าเองเมื่อ Wi-Fi หลุดเกิน 15 นาที' },
+  { id:'h13', t:'ป้องกันฟ้าผ่า/surge ที่สายเซนเซอร์ยาว (ต่อลงดิน, TVS) ตามที่เหมาะกับสวน' },
+  { id:'h14', t:'ถ้าสัญญาณ Wi-Fi หน้างานอ่อน: เตรียม ESP32 รุ่นเสาภายนอก หรือเครื่องขยายสัญญาณ' },
+ ]},
+ { id:'pack', name:'ของที่ต้องขนไปสวน', desc:'', items:[
+  { id:'p1', m:1, t:'โน้ตบุ๊กชาร์จเต็ม + สาย USB แบบมีข้อมูล (ไม่ใช่สายชาร์จ) + driver USB ติดตั้งแล้ว + โปรเจกต์รุ่นล่าสุด' },
+  { id:'p2', m:1, t:'มือถือชาร์จเต็ม (ใช้เปิดหน้าตั้งค่า Wi-Fi และดู Dashboard) พร้อมลิงก์ Dashboard' },
+  { id:'p3', m:1, t:'ชื่อและรหัส Wi-Fi ของสวน (ต้องเป็นคลื่น 2.4 GHz)' },
+  { id:'p4', m:1, t:'ESP32 สำรองที่แฟลชเฟิร์มแวร์แล้วอย่างน้อย 1 ตัว' },
+  { id:'p5', t:'NTC สำรอง 2–3 ตัว และ SHT31 สำรอง' },
+  { id:'p6', t:'มัลติมิเตอร์, ไขควง, คีม, คัตเตอร์ (และหัวแร้ง + ตะกั่ว ถ้าอาจต้องซ่อมหน้างาน)' },
+  { id:'p7', t:'เทปพันสายกันน้ำ/ซิลิโคน, ซิปไทร์, ท่อหด, เทปยึดหัววัดกับใบ' },
+  { id:'p8', t:'อุปกรณ์ยึดกล่องและเสา, สว่าน/ไขควงไฟฟ้า, น็อต' },
+  { id:'p9', m:1, t:'เทอร์โมมิเตอร์อ้างอิง + ถ้วยน้ำ ไว้เทียบค่าหน้างาน' },
+  { id:'p10', t:'ฟิวส์สำรอง, สายไฟต่อ, ขั้วต่อ' },
+  { id:'p11', t:'น้ำดื่ม, ยากันแมลง, ไฟฉาย, ร่ม และบอกคนที่บ้านว่าไปที่ไหน' },
+ ]},
+
+ { group: 'ที่สวนและหลังติดตั้ง' },
+ { id:'site', name:'หน้างาน (ตอนติดตั้ง)', desc:'', items:[
+  { id:'s1', m:1, t:'ตรวจสัญญาณ Wi-Fi ณ จุดวางกล่องก่อนยึด ต้องดีกว่า −75 dBm', h:'ดู rssi ในหน้าอุปกรณ์ หรือเปิด Wi-Fi บนมือถือเทียบ', n:'RSSI (dBm)' },
+  { id:'s2', m:1, t:'ติดหัว NTC บนใบ/ใต้ใบ/อากาศเหนือใบ ตามตาราง ไม่ให้สัมผัสกัน ยึดสายไม่ให้ดึงใบ' },
+  { id:'s3', m:1, t:'ต่อไฟ: Dashboard "ตอนนี้" ขึ้นค่าภายใน 2 นาที' },
+  { id:'s4', m:1, t:'หน้าอุปกรณ์ขึ้นหัว NTC ครบ 9 จาก 9' },
+  { id:'s5', m:1, t:'เทียบอุณหภูมิอากาศ (t_air) กับเทอร์โมมิเตอร์อ้างอิง ต่างไม่เกิน ~0.5°C', n:'t_air / เทอร์โมมิเตอร์' },
+  { id:'s6', m:1, t:'แบตเตอรี่ (vbat) อยู่ที่ 12.5 V ขึ้นไปตอนมีแดด', n:'vbat (V)' },
+  { id:'s7', t:'รอ 10 นาที: wifi_drops ยังเป็น 0 และ cloud_fails ไม่เพิ่ม' },
+  { id:'s8', t:'เพิ่มหมุดในหน้า "บันทึก": วันที่ ต้นไหน ใบไหนติดหัววัด' },
+  { id:'s9', m:1, t:'ถ่ายรูปสภาพติดตั้งทุกด้าน (ใกล้และไกล) และจดพิกัด/ตำแหน่งต้น' },
+  { id:'s10', m:1, t:'ปิดกล่อง ตรวจซีล ฝา และ cable gland ทุกเส้นให้แน่น' },
+  { id:'s11', t:'(แนะนำ) ทดสอบ OTA 1 รอบที่หน้างานด้วยรุ่นย่อย เพื่อยืนยันว่าสัญญาณพอสำหรับดาวน์โหลดไฟล์ ~1.3 MB' },
+ ]},
+ { id:'after', name:'หลังติดตั้ง (3 วันแรก และรายสัปดาห์)', desc:'', items:[
+  { id:'a1', m:1, t:'ชั่วโมงแรก: จำนวนบูต (boots) ไม่เพิ่ม ไม่มีแจ้งเตือนรีบูตผิดปกติ' },
+  { id:'a2', t:'หลังคืนแรก: "ข้อมูลวันนี้" ≥ 95% ไม่มีช่องว่างยาว' },
+  { id:'a3', t:'ดูเหตุที่บูตล่าสุดไม่ใช่ไฟตก/watchdog และ heap ต่ำสุดไม่ลดลงต่อเนื่อง' },
+  { id:'a4', t:'vbat เช้ามืดไม่ต่ำกว่า 12.0 V', n:'vbat เช้ามืด (V)' },
+  { id:'a5', t:'หลังฝนครั้งแรก: หัววัดทุกตัวยังมีค่า ไม่มีหัวที่ขึ้น "นอกช่วง"' },
+  { id:'a6', t:'ช่วงเที่ยงแดดจัด: ผิวบนใบและนาทีร้อนสมเหตุสมผลเมื่อเทียบกับที่เห็นหน้างาน' },
+  { id:'a7', t:'วันที่ 3: ดาวน์โหลด CSV เก็บเป็นข้อมูลฐานชุดแรก' },
+  { id:'a8', t:'ตั้งนัดตรวจที่สวนทุก 1–2 สัปดาห์: หัววัดหลุดหรือชื้น, กล่อง, แบต, ทำความสะอาดแผงโซลาร์' },
+ ]},
+];
+
+/* ---------------- ระบบ ---------------- */
+const KEY = 'wl-field-checklist-v1';
+let store = { c:{}, n:{}, hide:false, open:{} };
+try { Object.assign(store, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const sections = DATA.filter(s => s.id);
+const items = sections.flatMap(s => s.items.map(i => ({ ...i, sec: s.id })));
+const BEFORE = new Set(['web','fw','bench','hw','pack']);   // หมวดที่ต้องจบก่อนออกเดินทาง
+
+function render() {
+  let html = '';
+  for (const s of DATA) {
+    if (s.group) { html += `<div class="group">${esc(s.group)}</div>`; continue; }
+    const isOpen = store.open[s.id] !== false;
+    html += `<details class="sec" id="sec-${s.id}" data-sec="${s.id}"${isOpen ? ' open' : ''}>
+      <summary><span class="name">${esc(s.name)}</span><span class="cnt" id="cnt-${s.id}"></span></summary>
+      ${s.desc ? `<p class="desc">${esc(s.desc)}</p>` : ''}<ul>`;
+    for (const i of s.items) {
+      html += `<li class="item" id="li-${i.id}"><label><input type="checkbox" data-id="${i.id}">
+        <span class="t"><span class="tx">${esc(i.t)}</span>${i.m ? '<span class="tag must">สำคัญ</span>' : ''}${i.a ? '<span class="tag auto">ตรวจอัตโนมัติ</span>' : ''}
+        ${i.h ? `<span class="hint">${esc(i.h)}</span>` : ''}</span></label>
+        ${i.n ? `<div class="note"><input type="text" data-note="${i.id}" placeholder="${esc(i.n)}" aria-label="${esc(i.n)}"></div>` : ''}</li>`;
+    }
+    html += '</ul></details>';
+  }
+  $('list').innerHTML = html;
+  for (const el of document.querySelectorAll('input[data-id]')) el.checked = !!store.c[el.dataset.id];
+  for (const el of document.querySelectorAll('input[data-note]')) el.value = store.n[el.dataset.note] || '';
+  update();
+}
+
+function update() {
+  const total = items.length, done = items.filter(i => store.c[i.id]).length;
+  const pct = Math.round(done / total * 100);
+  $('pfill').style.width = pct + '%';
+  $('pbar').setAttribute('aria-valuenow', pct);
+  $('ptext').textContent = `ติ๊กแล้ว ${done} จาก ${total} ข้อ`;
+  $('ptext2').textContent = pct + '%';
+
+  for (const s of sections) {
+    const its = items.filter(i => i.sec === s.id), d = its.filter(i => store.c[i.id]).length;
+    const c = $('cnt-' + s.id);
+    c.textContent = d === its.length ? 'ครบ' : `${d}/${its.length}`;
+    c.classList.toggle('done', d === its.length);
+  }
+  for (const i of items) $('li-' + i.id).classList.toggle('done', !!store.c[i.id]);
+  document.body.classList.toggle('hide-done', !!store.hide);
+  $('bHide').setAttribute('aria-pressed', store.hide ? 'true' : 'false');
+  $('bHide').textContent = store.hide ? 'แสดงข้อที่ติ๊กแล้ว' : 'ซ่อนข้อที่ติ๊กแล้ว';
+
+  // ความพร้อมก่อนออกเดินทาง: เฉพาะข้อ "สำคัญ" ในหมวดที่ต้องจบก่อนออกจากบ้าน
+  const left = items.filter(i => BEFORE.has(i.sec) && i.m && !store.c[i.id]);
+  const r = $('ready');
+  r.classList.toggle('ok', left.length === 0);
+  if (left.length === 0) {
+    r.innerHTML = 'ข้อสำคัญก่อนออกเดินทางครบแล้ว<small>ยังเหลือข้ออื่นที่ไม่ใช่ข้อสำคัญ ตรวจอีกรอบก่อนออกเดินทางด้วย</small>';
+  } else {
+    const by = {};
+    left.forEach(i => by[i.sec] = (by[i.sec] || 0) + 1);
+    const names = Object.keys(by).map(k => `${sections.find(s => s.id === k).name} ${by[k]}`).join(' · ');
+    r.innerHTML = `ยังไม่พร้อมออกเดินทาง: เหลือข้อสำคัญ ${left.length} ข้อ<small>${esc(names)}</small>`;
+  }
+}
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset && t.dataset.id) { store.c[t.dataset.id] = t.checked; save(); update(); }
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset && t.dataset.note) { store.n[t.dataset.note] = t.value; save(); }
+});
+document.addEventListener('toggle', e => {
+  const t = e.target;
+  if (t.matches && t.matches('details.sec')) { store.open[t.dataset.sec] = t.open; save(); }
+}, true);
+
+$('bHide').onclick = () => { store.hide = !store.hide; save(); update(); };
+$('bOpen').onclick = () => { sections.forEach(s => store.open[s.id] = true); save(); render(); };
+$('bClose').onclick = () => { sections.forEach(s => store.open[s.id] = false); save(); render(); };
+$('bPrint').onclick = () => { sections.forEach(s => store.open[s.id] = true); render(); window.print(); };
+$('bReset').onclick = () => {
+  if (!confirm('ล้างเครื่องหมายและโน้ตทั้งหมด? ย้อนกลับไม่ได้')) return;
+  store = { c:{}, n:{}, hide:false, open:{} }; save(); render();
+};
+$('bCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('cmd').textContent); $('bCopy').textContent = 'คัดลอกแล้ว'; }
+  catch (e) { $('bCopy').textContent = 'เลือกข้อความแล้วคัดลอกเอง'; }
+  setTimeout(() => $('bCopy').textContent = 'คัดลอกคำสั่ง', 1800);
+};
+
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "devices": {
+      "$device": {
+        ".read": "auth != null && (auth.uid === '7OODSPjZpbYLrrN0UrGy5VM59R83' || auth.uid === 'GXVy1iPiGnf4otH05bBWHUPfBex1')",
+        "latest": { ".write": "auth != null && auth.uid === '7OODSPjZpbYLrrN0UrGy5VM59R83'" },
+        "history": { ".write": "auth != null && auth.uid === '7OODSPjZpbYLrrN0UrGy5VM59R83'" },
+        "config": { ".write": "auth != null && auth.uid === 'GXVy1iPiGnf4otH05bBWHUPfBex1'" },
+        "notes": {
+          ".write": "auth != null && auth.uid === 'GXVy1iPiGnf4otH05bBWHUPfBex1'",
+          "$id": { ".validate": "newData.child('ts').isNumber() && newData.child('text').isString() && newData.child('text').val().length <= 1000" }
+        },
+        "cal_log": {
+          ".write": "auth != null && auth.uid === 'GXVy1iPiGnf4otH05bBWHUPfBex1'",
+          "$ts": { ".validate": "newData.hasChild('offset')" }
+        }
+      }
+    }
+  }
+}
