@@ -5,6 +5,7 @@ import type { Analysis } from "@/lib/analyze";
 import { thDate, thRange } from "@/lib/analyze";
 import { criteria, DRY_TARGET, headline, insights, STAGES, type Insight, type StageId } from "@/lib/rules";
 import { C, CritHeat, DayChart, HourHeat, Legend, LV } from "./charts";
+import { usePhone } from "./usePhone";
 import type { Day } from "@/lib/types";
 
 const f = (v: number | null | undefined, d = 1) => (v === null || v === undefined ? "–" : v.toLocaleString("th-TH", { maximumFractionDigits: d, minimumFractionDigits: 0 }));
@@ -12,14 +13,18 @@ const vpdColor = (v: number) => (v > 1.6 ? C.bad : v > 1.25 ? C.warn : v >= 0.45
 const vpdHeat = (v: number) => (v > 2.5 ? "#b8322a" : v > 1.6 ? "#e0685d" : v > 1.25 ? "#f0b347" : v >= 0.45 ? "#8cc79c" : "#f3eedb");
 const rhHeat = (thr: number) => (v: number) => (v >= thr ? "#1f3b63" : v >= 80 ? "#3f6aa8" : v >= 70 ? "#86a9d6" : v >= 60 ? "#c4d6ec" : "#eef3f9");
 
-const LEVEL_TEXT: Record<Insight["level"], string> = { ok: "อยู่ในเกณฑ์ดี", warn: "เฝ้าระวัง", bad: "เสี่ยง", info: "ข้อมูล" };
+export const LEVEL_TEXT: Record<Insight["level"], string> = { ok: "อยู่ในเกณฑ์ดี", warn: "เฝ้าระวัง", bad: "เสี่ยง", info: "ข้อมูล" };
+/** short และ icon ใช้กับแถบแท็บบนมือถือ */
 const TABS = [
-  { id: "summary", name: "สรุป" },
-  { id: "forecast", name: "การพยากรณ์" },
-  { id: "weather", name: "อากาศ" },
-  { id: "soil", name: "ดินและน้ำ" },
-  { id: "criteria", name: "เกณฑ์" },
+  { id: "summary", name: "สรุป", short: "สรุป", icon: "M3 11 12 4l9 7M5 10v10h14V10" },
+  { id: "forecast", name: "การพยากรณ์", short: "พยากรณ์", icon: "M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5 4.25 4.25 0 0 1 17 18Z" },
+  { id: "weather", name: "อากาศ", short: "อากาศ", icon: "M14 14.5V5a2 2 0 0 0-4 0v9.5a4 4 0 1 0 4 0Z" },
+  { id: "soil", name: "ดินและน้ำ", short: "ดินและน้ำ", icon: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11Z" },
+  { id: "criteria", name: "เกณฑ์", short: "เกณฑ์", icon: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" },
 ] as const;
+const METRICS = [{ id: "temp", name: "อุณหภูมิ" }, { id: "rh", name: "ความชื้น" }, { id: "vpd", name: "VPD" }] as const;
+/** จำนวนข้อ "สิ่งที่ควรทำ" ที่แสดงก่อนกดดูเพิ่มบนมือถือ */
+const TODO_TOP = 2;
 type TabId = (typeof TABS)[number]["id"];
 
 type Zone = "ok" | "warn" | "orange" | "bad" | "info" | "none";
@@ -60,7 +65,7 @@ function GaugeDial({ g }: { g: Gauge }) {
       <title>{g.hint}</title>
       {segs.map((s, i) => <path key={i} d={s.d} fill="none" stroke={s.color} strokeWidth={15} />)}
       {ticks.map((t) => { const [x, y] = pt(t.p, rt); return <text key={t.label} x={x} y={y} className="dial-tick" textAnchor="middle" dominantBaseline="middle">{t.label}</text>; })}
-      {needles.map((p, i) => { const [x, y] = pt(p, rn); return <line key={i} x1={cx} y1={cy} x2={x} y2={y} className={i ? "dial-needle two" : "dial-needle"} strokeLinecap="round" />; })}
+      {needles.map((p, i) => { const [x, y] = pt(p, rn); return <line key={i} x1={cx} y1={cy} x2={x} y2={y} className={i ? "dial-needle two" : "dial-needle"} strokeLinecap="round" style={{ "--sweep": `${-p * 180}deg` } as React.CSSProperties} />; })}
       <circle cx={cx} cy={cy} r={6} className="dial-hub" />
       <text x={cx - r} y={116} className="dial-end" textAnchor="middle">{ends[0]}</text>
       <text x={cx + r} y={116} className="dial-end" textAnchor="middle">{ends[1]}</text>
@@ -87,13 +92,18 @@ function Page({ children, no, total }: { children: ReactNode; no: number; total:
   );
 }
 
-function InsightCard({ x }: { x: Insight }) {
+function InsightCard({ x, fold }: { x: Insight; fold?: boolean }) {
+  const [open, setOpen] = useState(false);
   return (
     <div className={`card ${x.level}`}>
       <div className="tags"><span className="badge">{LEVEL_TEXT[x.level]}</span><span className="tag">{x.tag}</span></div>
-      <h4>{x.title}</h4>
-      <p>{x.body}</p>
-      <ul>{x.actions.map((t) => <li key={t}>{t}</li>)}</ul>
+      <h4>{fold ? <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}><span>{x.title}</span><span aria-hidden>{open ? "▴" : "▾"}</span></button> : x.title}</h4>
+      {(!fold || open) && (
+        <>
+          <p>{x.body}</p>
+          <ul>{x.actions.map((t) => <li key={t}>{t}</li>)}</ul>
+        </>
+      )}
     </div>
   );
 }
@@ -102,6 +112,11 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
   const [tab, setTab] = useState<TabId>("summary");
   /** จำนวนวันล่าสุดที่แสดงในกราฟบนเว็บ (null = เลือกตามความกว้างจอ, 0 = ทั้งหมด) */
   const [span, setSpan] = useState<number | null>(null);
+  // การจัดวางเฉพาะมือถือ ไม่ใช้กับหน้า A4 สำหรับ export
+  const phone = usePhone() && !print;
+  const [metric, setMetric] = useState<(typeof METRICS)[number]["id"]>("temp");
+  const [picked, setPicked] = useState<number | null>(null);
+  const [allTodo, setAllTodo] = useState(false);
 
   const s = a.summary, allDays = a.days, st = a.ds.station;
   // 34 = padding + เส้นขอบของกล่องกราฟบนเว็บ
@@ -124,7 +139,7 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
   const kpis: { label: string; value: string; unit: string; note: string; alert?: boolean; gauge?: Gauge }[] = [
     { label: "ฝนรวม", value: f(s.rainTotal), unit: "มม.", note: `ฝน ≥1 มม. ${s.rainDays} วัน · ≥10 มม. ${s.heavyRainDays} วัน`,
       gauge: allDays.length ? { kind: "fill", ratio: s.rainDays / allDays.length, from: "0", to: `${allDays.length} วัน`, hint: "สัดส่วนวันที่ฝน ≥1 มม." } : undefined },
-    { label: "แล้งต่อเนื่องล่าสุด", value: String(s.dryNow), unit: "วัน", note: s.dryNowFrom && s.dryNow ? `ตั้งแต่ ${thDate(s.dryNowFrom)} · นานสุด ${s.longestDry.len} วัน` : `ช่วงแล้งนานสุด ${s.longestDry.len} วัน`,
+    { label: "แล้งต่อเนื่องล่าสุด", value: String(s.dryNow), unit: "วัน", note: s.dryAtLeast ? `อย่างน้อยเท่านี้ (ยังไม่พบวันฝนก่อนหน้า)` : s.dryNowFrom && s.dryNow ? `ตั้งแต่ ${thDate(s.dryNowFrom)} · นานสุด ${s.longestDry.len} วัน` : `ช่วงแล้งนานสุด ${s.longestDry.len} วัน`,
       gauge: { kind: "fill", ratio: s.dryNow / Math.max(1, s.dryNow, s.longestDry.len), from: "0", to: `${Math.max(s.dryNow, s.longestDry.len)} วัน`, hint: "เทียบกับช่วงแล้งนานสุดในช่วงนี้" } },
     { label: "อุณหภูมิสูงสุด", value: f(s.tmax?.v), unit: "°C", note: `${s.tmax ? thDate(s.tmax.dates[0]) : ""} · ≥35°C ${s.daysT35} วัน`, alert: (s.tmax?.v ?? 0) >= 36,
       gauge: s.tmax ? { kind: "zones", min: 20, max: 42, marks: [s.tmax.v], zones: [[35, "ok"], [36, "warn"], [42, "bad"]], ticks: [35] } : undefined },
@@ -138,10 +153,14 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
       : { label: "ETo รวม", value: f(s.etoTotal), unit: "มม.", note: `กลางวัน–กลางคืนต่างกันเฉลี่ย ${f(s.dtrAvg)}°C` },
   ];
 
+  // ค่าที่เลือกดูคำอธิบายบนมือถือ: เริ่มที่ค่าแรกที่เกินเกณฑ์
+  const sel = picked ?? Math.max(0, kpis.findIndex((k) => k.alert));
+
   const kpiGrid = (
-    <div className="kpis">
-      {kpis.map((k) => (
-        <div className={`kpi${k.alert ? " alert" : ""}${!print && k.gauge ? " g" : ""}`} key={k.label}>
+    <div className={phone ? "kpis gauges" : "kpis"}>
+      {kpis.map((k, i) => (
+        <div className={`kpi${k.alert ? " alert" : ""}${!print && k.gauge ? " g" : ""}${phone && sel === i ? " sel" : ""}`} key={k.label}
+          {...(phone ? { role: "button", tabIndex: 0, "aria-pressed": sel === i, onClick: () => setPicked(i), onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPicked(i); } } } : {})}>
           <div className="kl">{k.label}</div>
           {!print && k.gauge && <GaugeDial g={k.gauge} />}
           <div className={k.value.length > 6 ? "kv long" : "kv"}>{k.value}<small> {k.unit}</small></div>
@@ -195,16 +214,24 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
     </Sec>
   );
 
-  const heats = (n1?: string, n2?: string) => (
-    <div className={side ? "two" : "one"}>
+  const heatVpd = (n1?: string) => (
       <Sec id="h-vpd" n={n1} title="VPD ใบ รายชั่วโมง" sub="แถว = วัน · คอลัมน์ = ชั่วโมง">
         <HourHeat dates={days.map((d) => d.date)} values={hourly.map((r) => r.map((c) => c.vpd))} width={hw} color={vpdHeat} fmt={(v) => v.toFixed(2)} unit="kPa" interactive={tip} />
         <Legend items={[{ c: "#f3eedb", t: "<0.45" }, { c: "#8cc79c", t: "0.45–1.25" }, { c: "#f0b347", t: "1.25–1.6" }, { c: "#e0685d", t: "1.6–2.5" }, { c: "#b8322a", t: ">2.5" }]} />
       </Sec>
+  );
+
+  const heatRh = (n2?: string) => (
       <Sec id="h-rh" n={n2} title="ความชื้น รายชั่วโมง" sub={`สีเข้มสุด = RH ≥${s.wetThr}% (ชื้นจัด)`}>
         <HourHeat dates={days.map((d) => d.date)} values={hourly.map((r) => r.map((c) => c.rh))} width={hw} color={rhHeat(s.wetThr)} fmt={(v) => v.toFixed(0)} unit="%" interactive={tip} />
         <Legend items={[{ c: "#eef3f9", t: "<60" }, { c: "#c4d6ec", t: "60–70" }, { c: "#86a9d6", t: "70–80" }, { c: "#3f6aa8", t: `80–${s.wetThr}` }, { c: "#1f3b63", t: `≥${s.wetThr}` }]} />
       </Sec>
+  );
+
+  const heats = (n1?: string, n2?: string) => (
+    <div className={side ? "two" : "one"}>
+      {heatVpd(n1)}
+      {heatRh(n2)}
     </div>
   );
 
@@ -347,7 +374,14 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
       <nav className="rtabs" aria-label="หมวดข้อมูล">
         {TABS.map((t) => (
           <button key={t.id} type="button" className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined}
-            onClick={() => { setTab(t.id); window.scrollTo({ top: 0 }); }}>{t.name}</button>
+            onClick={() => { setTab(t.id); window.scrollTo({ top: 0 }); }}>
+            {phone ? (
+              <>
+                <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={t.icon} /></svg>
+                <span>{t.short}</span>
+              </>
+            ) : t.name}
+          </button>
         ))}
       </nav>
 
@@ -359,9 +393,10 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
               <div className="status-main">
                 <span className="badge">{LEVEL_TEXT[main.level]} · ระยะ{main.tag}</span>
                 <h2>{main.title}</h2>
-                {showDry && (
+                {/* บนมือถือ จำนวนวันแล้งแสดงอยู่ในส่วนหัวแล้ว */}
+                {showDry && !phone && (
                   <div className="dry">
-                    <div className="dry-n"><strong>{s.dryNow}</strong><span>จากประมาณ <b>{DRY_TARGET} วัน</b> ที่แล้งต่อเนื่อง</span></div>
+                    <div className="dry-n">{s.dryAtLeast && <span>อย่างน้อย</span>}<strong>{s.dryNow}</strong><span>จากประมาณ <b>{DRY_TARGET} วัน</b> ที่แล้งต่อเนื่อง</span></div>
                     <div className="meter" role="progressbar" aria-label="วันแล้งต่อเนื่อง" aria-valuemin={0} aria-valuemax={DRY_TARGET} aria-valuenow={Math.min(DRY_TARGET, s.dryNow)}>
                       <i style={{ width: `${Math.min(100, (s.dryNow / DRY_TARGET) * 100)}%` }} />
                     </div>
@@ -372,7 +407,10 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
               </div>
               <div className="status-todo todo">
                 <h3>สิ่งที่ควรทำ</h3>
-                <ol>{main.actions.map((t) => <li key={t}>{t}</li>)}</ol>
+                <ol>{(phone && !allTodo ? main.actions.slice(0, TODO_TOP) : main.actions).map((t) => <li key={t}>{t}</li>)}</ol>
+                {phone && main.actions.length > TODO_TOP && (
+                  <button type="button" className="more" aria-expanded={allTodo} onClick={() => setAllTodo(!allTodo)}>{allTodo ? "แสดงน้อยลง" : `ดูอีก ${main.actions.length - TODO_TOP} ข้อ`}</button>
+                )}
               </div>
             </section>
           )}
@@ -383,6 +421,7 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
               <p className="bsub">{headline(a)}</p>
             </div>
             {kpiGrid}
+            {phone && <p className="kdetail" role="status"><b>{kpis[sel].label}</b> {kpis[sel].note}{kpis[sel].gauge?.hint ? ` · ${kpis[sel].gauge.hint}` : ""}</p>}
           </section>
 
           <section className="block">
@@ -396,7 +435,7 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
           {others.length > 0 && (
             <section className="block">
               <div className="shead"><h3 className="bt">เรื่องอื่นที่ควรติดตาม</h3></div>
-              <div className="ins">{others.map((x, i) => <InsightCard x={x} key={i} />)}</div>
+              <div className="ins">{others.map((x, i) => <InsightCard x={x} fold={phone} key={x.title} />)}</div>
             </section>
           )}
         </>
@@ -410,7 +449,18 @@ export default function Report({ a, stage, width, print = false, forecast }: { a
             <h3 className="bt">อุณหภูมิ ความชื้น และ VPD</h3>
             {rangeChips}
           </div>
-          <div className="box stack">{tempChart()}{rhChart()}{vpdChart()}{heats()}</div>
+          {phone ? (
+            <>
+              <div className="m-seg" role="group" aria-label="เลือกค่าที่จะดู">
+                {METRICS.map((m) => <button type="button" key={m.id} className={metric === m.id ? "on" : ""} aria-pressed={metric === m.id} onClick={() => setMetric(m.id)}>{m.name}</button>)}
+              </div>
+              <div className="box stack m-fade" key={metric}>
+                {metric === "temp" ? tempChart() : metric === "rh" ? <>{rhChart()}{heatRh()}</> : <>{vpdChart()}{heatVpd()}</>}
+              </div>
+            </>
+          ) : (
+            <div className="box stack">{tempChart()}{rhChart()}{vpdChart()}{heats()}</div>
+          )}
         </section>
       )}
 

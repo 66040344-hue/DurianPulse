@@ -2,6 +2,7 @@ import { encrypt } from "@/lib/server/crypto";
 import { db, farmsOf, requireUser } from "@/lib/server/firebase";
 import { handle, HttpError, readBody } from "@/lib/server/http";
 import { requireSfiLogin } from "@/lib/server/sfi";
+import type { Observed } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -19,11 +20,32 @@ async function own(req: Request, { params }: Ctx) {
   return { uid, ref, farm };
 }
 
-/** กรอกรหัสผ่าน Smart Farm ใหม่ มีผลกับทุกสวนที่ใช้บัญชีเดียวกัน */
+/** ตรวจวันที่สังเกตที่ส่งมา: ต้องเป็นวันที่จริง ไม่เกินวันนี้ (เวลาไทย) และดอกบานไม่ก่อนตาดอก */
+function cleanObserved(input: unknown): Observed {
+  const today = new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10);
+  const out: Observed = {};
+  for (const key of ["bud", "bloom"] as const) {
+    const v = (input as Record<string, unknown> | null)?.[key];
+    if (v === undefined || v === null || v === "") continue;
+    const ok = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v && v <= today;
+    if (!ok) throw new HttpError(400, "วันที่ไม่ถูกต้อง");
+    out[key] = v as string;
+  }
+  if (out.bud && out.bloom && out.bloom < out.bud) throw new HttpError(400, "วันดอกบานต้องไม่ก่อนวันเห็นตาดอก");
+  return out;
+}
+
+/** บันทึกวันที่สังเกตของสวน หรือกรอกรหัสผ่าน Smart Farm ใหม่ (มีผลกับทุกสวนที่ใช้บัญชีเดียวกัน) */
 export async function PATCH(req: Request, ctx: Ctx) {
   return handle(async () => {
-    const { uid, farm } = await own(req, ctx);
-    const password = String((await readBody(req)).password ?? "");
+    const { uid, ref, farm } = await own(req, ctx);
+    const body = await readBody(req);
+    if (body.observed !== undefined) {
+      const observed = cleanObserved(body.observed);
+      await ref.update({ observed, updatedAt: new Date().toISOString() });
+      return { observed };
+    }
+    const password = String(body.password ?? "");
     await requireSfiLogin(farm.sfiUser, password);
     const secret = encrypt(password, `${uid}\n${farm.sfiUser}`);
     const same = await farmsOf(uid).where("sfiUser", "==", farm.sfiUser).get();

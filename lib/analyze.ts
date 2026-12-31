@@ -1,3 +1,4 @@
+import type { Prior } from "./dry";
 import type { Dataset, Day, Rec } from "./types";
 
 export const TH_MONTH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -61,7 +62,8 @@ const doyOf = (d: string) => {
 
 export type Analysis = ReturnType<typeof analyze>;
 
-export function analyze(ds: Dataset) {
+/** prior = ช่วงแล้งที่ต่อเนื่องมาก่อนวันแรกของชุดข้อมูล (ไม่ส่งมา = ไม่รู้) */
+export function analyze(ds: Dataset, prior?: Prior) {
   const recs = ds.recs;
   const step = intervalMinutes(recs);
   const perDay = 1440 / step;
@@ -76,8 +78,10 @@ export function analyze(ds: Dataset) {
   for (const r of recs) (byDate.get(r.date) ?? byDate.set(r.date, []).get(r.date)!).push(r);
   const dates = [...byDate.keys()].sort();
 
-  let streak = 0;
-  const days: Day[] = dates.map((date) => {
+  let streak = prior?.days ?? 0;
+  let open = prior?.open ?? true; // ยังไม่พบวันฝนที่เป็นจุดเริ่มของช่วงแล้ง
+  const openDates = new Set<string>();
+  const days: Day[] = dates.map((date, i) => {
     const rs = byDate.get(date)!;
     const valid = rs.filter((r) => r.temp !== null);
     const T = vals(valid, "temp"), H = vals(valid, "rh"), V = vals(valid, "vpd");
@@ -95,7 +99,12 @@ export function analyze(ds: Dataset) {
     if (fileEto !== null && fileEto > 0 && coverage > 0.8) eto = fileEto;
     else if (tmin !== null && tmax !== null && rhmin !== null && rhmax !== null && rs_ !== null && coverage > 0.8)
       eto = etoPM({ tmax, tmin, rhmax, rhmin, u2: mean(W) ?? 1, rs: rs_, lat, doy: doyOf(date), pKpa: P ? P / 10 : 101.3 });
-    if (rain !== null) streak = rain < 1 ? streak + 1 : 0;
+    // วันที่ข้อมูลขาดหรือไม่ถึงครึ่งวัน ไม่รู้ว่าฝนตกไหม จึงไม่นับข้าม (วันล่าสุดยังไม่จบ นับได้)
+    if (i > 0 && Date.parse(date) - Date.parse(dates[i - 1]) > 864e5) { streak = 0; open = true; }
+    if (rain !== null && rain >= 1) { streak = 0; open = false; }
+    else if (i < dates.length - 1 && (rain === null || coverage < 0.5)) { streak = 0; open = true; }
+    else if (rain !== null) streak++;
+    if (open) openDates.add(date);
     const t1 = vals(rs, "t1"), t2 = vals(rs, "t2"), wat = vals(rs, "water");
     return {
       date, n: rs.length, coverage,
@@ -144,8 +153,8 @@ export function analyze(ds: Dataset) {
   };
   const rainDays = days.filter((d) => d.rain !== null);
   const lastRain = [...rainDays].reverse()[0];
-  let longest = { len: 0, end: "" }, cur = 0;
-  for (const d of rainDays) { cur = d.rain! < 1 ? cur + 1 : 0; if (cur > longest.len) longest = { len: cur, end: d.date }; }
+  let longest = { len: 0, end: "" };
+  for (const d of rainDays) if ((d.dry ?? 0) > longest.len) longest = { len: d.dry!, end: d.date };
   const lastWith = (k: keyof Day) => [...days].reverse().find((d) => typeof d[k] === "number");
   const summary = {
     from: dates[0], to: dates[dates.length - 1], nDays: days.length, step,
@@ -153,7 +162,10 @@ export function analyze(ds: Dataset) {
     rainTotal: rainDays.length ? r1(rainDays.reduce((s, d) => s + d.rain!, 0)) : null,
     rainDays: rainDays.filter((d) => d.rain! >= 1).length,
     heavyRainDays: rainDays.filter((d) => d.rain! >= 10).length,
-    dryNow: lastRain?.dry ?? 0, dryNowFrom: lastRain ? days[days.indexOf(lastRain) - (lastRain.dry ?? 0) + 1]?.date : undefined,
+    dryNow: lastRain?.dry ?? 0,
+    dryNowFrom: lastRain ? days[days.indexOf(lastRain) - (lastRain.dry ?? 0) + 1]?.date ?? (lastRain.dry ? prior?.from : undefined) : undefined,
+    // ไม่พบวันฝนก่อนช่วงแล้งนี้ จึงบอกได้แค่ว่าแล้ง "อย่างน้อย" เท่านี้
+    dryAtLeast: !!lastRain?.dry && openDates.has(lastRain.date),
     longestDry: longest,
     daysT35: days.filter((d) => (d.tmax ?? 0) >= 35).length,
     daysT36: days.filter((d) => (d.tmax ?? 0) >= 36).length,

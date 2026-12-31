@@ -7,13 +7,19 @@ import { AddFarm, FarmList, Reconnect } from "@/components/Farms";
 import { APP_NAME } from "@/lib/brand";
 import { api, ApiError, auth, configured, logout, usernameOf } from "@/lib/client";
 import Report from "@/components/Report";
+import MobileTop from "@/components/MobileTop";
+import { usePhone } from "@/components/usePhone";
 import LoadingView, { type Loading } from "@/components/LoadingView";
 import ForecastPanel, { useForecast } from "@/components/Forecast";
 import { bangkokNow, shiftDate, TEST_DAYS, TRAIN_DAYS } from "@/lib/forecast";
 import { analyze, dailyCsv, thRange } from "@/lib/analyze";
 import { fromFile, fromSfi, merge } from "@/lib/parse";
 import { STAGES, type StageId } from "@/lib/rules";
-import type { Dataset, Farm } from "@/lib/types";
+import { estimateStage, historyStart, observedStage, regionOf, type RainDay } from "@/lib/season";
+import { countBack, DRY_LOOKBACK, type Prior } from "@/lib/dry";
+import ObservedForm from "@/components/Observed";
+import NewYear from "@/components/NewYear";
+import type { Dataset, Farm, Observed } from "@/lib/types";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -67,8 +73,32 @@ async function rowsFor(farmId: string, start: string, end: string, onProgress?: 
   return { weather: out.flatMap((r) => r.weather), tensio: out.flatMap((r) => r.tensio) };
 }
 
+/** ลืมบล็อกที่ยังมีข้อมูลเพิ่มได้ (มีวันนี้อยู่) เพื่อให้ปุ่มรีเฟรชดึงใหม่จริง */
+function dropLive(farmId: string) {
+  const today = iso(new Date());
+  for (const key of blockCache.keys()) {
+    const [id, , e] = key.split("|");
+    if (id === farmId && e >= today) blockCache.delete(key);
+  }
+}
+
 /** ตัดข้อมูลให้อยู่ในช่วงที่ขอ */
 const clip = (d: Dataset, start: string, end: string): Dataset => ({ ...d, recs: d.recs.filter((r) => r.date >= start && r.date <= end) });
+
+/** นับวันแล้งก่อนวันที่ before จากข้อมูลจริงของสถานี ดึงย้อนทีละ 30 วันจนพบวันฝน */
+async function priorDry(f: Farm, before: string): Promise<Prior> {
+  let acc: Prior = { days: 0, open: true };
+  for (let back = 0; back < DRY_LOOKBACK; back += 30) {
+    const end = addDays(before, -back - 1), start = addDays(end, -29);
+    const { weather, tensio } = await rowsFor(f.id, start, end);
+    const got = weather.length ? clip(fromSfi(f.station, weather, tensio), start, end) : null;
+    const days = got?.recs.length ? analyze(got).days : [];
+    const { done, ...next } = countBack(days, start, end, acc);
+    if (done) return next;
+    acc = next;
+  }
+  return acc;
+}
 
 function Intro({ children }: { children?: React.ReactNode }) {
   return (
@@ -107,6 +137,9 @@ export default function Home() {
 
 function Dashboard({ user }: { user: User }) {
   const today = iso(new Date());
+  const [admin, setAdmin] = useState(false);
+  const phone = usePhone();
+  useEffect(() => { api<{ admin: boolean }>("/api/admin/me").then((r) => setAdmin(r.admin)).catch(() => {}); }, []);
   const [tab, setTab] = useState<"farm" | "file">("farm");
   const [farms, setFarms] = useState<Farm[] | null>(null); // null = ยังโหลดไม่เสร็จ
   const [farmId, setFarmId] = useState("");
@@ -122,7 +155,11 @@ function Dashboard({ user }: { user: User }) {
   const [err, setErr] = useState("");
   const [sets, setSets] = useState<Dataset[]>([]);
   const [cur, setCur] = useState(0);
-  const [stage, setStage] = useState<StageId>("induce");
+  // ค่าที่เลือกเองล่าสุด ใช้เมื่อจังหวัดของสถานียังคำนวณระยะอัตโนมัติไม่ได้
+  const [manual, setManual] = useState<StageId>("induce");
+  // ระยะต้นของสวนที่เปิดอยู่: "auto" = คำนวณจากภูมิภาคและข้อมูลสถานี
+  const [choice, setChoice] = useState<StageId | "auto">("auto");
+  const [history, setHistory] = useState<{ farmId: string; days: RainDay[] | null } | null>(null);
   const [exporting, setExporting] = useState<null | { kind: "pdf" | "png"; only?: number }>(null);
   const [w, setW] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -131,7 +168,7 @@ function Dashboard({ user }: { user: User }) {
   const confirmBox = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    try { const s = localStorage.getItem("stage"); if (STAGES.some((x) => x.id === s)) setStage(s as StageId); localStorage.removeItem("sfi-user"); } catch {}
+    try { const s = localStorage.getItem("stage"); if (STAGES.some((x) => x.id === s)) setManual(s as StageId); localStorage.removeItem("sfi-user"); } catch {}
     loadFarms();
   }, []);
 
@@ -175,7 +212,20 @@ function Dashboard({ user }: { user: User }) {
   }
 
   const ds = sets[cur];
-  const a = useMemo(() => (ds && ds.recs.length ? analyze(ds) : null), [ds]);
+  const base = useMemo(() => (ds && ds.recs.length ? analyze(ds) : null), [ds]);
+  // ช่วงที่ดูแล้งตั้งแต่วันแรก: นับต่อย้อนหลังจากข้อมูลจริงของสถานี
+  const [prior, setPrior] = useState<{ key: string; v: Prior } | null>(null);
+  const viewFrom = base?.summary.from;
+  const priorFarm = farms?.find((f) => f.id === ds?.farmId);
+  const firstRain = base?.days.find((d) => d.rain !== null)?.rain;
+  const priorKey = priorFarm && firstRain != null && firstRain < 1 ? `${priorFarm.id}|${viewFrom}` : "";
+  useEffect(() => {
+    if (!priorKey || !priorFarm || !viewFrom) return;
+    let stale = false;
+    priorDry(priorFarm, viewFrom).then((v) => { if (!stale) setPrior({ key: priorKey, v }); }).catch(() => {});
+    return () => { stale = true; };
+  }, [priorKey]);
+  const a = useMemo(() => (base && ds && prior && prior.key === priorKey ? analyze(ds, prior.v) : base), [base, prior, priorKey]);
   const hasData = !!a;
 
   /** ข้อมูลสถานีล่าสุดสำหรับการพยากรณ์ ไม่ขึ้นกับช่วงวันที่ที่เลือกดู */
@@ -183,7 +233,12 @@ function Dashboard({ user }: { user: User }) {
     const f = farms?.find((x) => x.id === d.farmId);
     // ข้อมูลจากไฟล์ที่ไม่ตรงกับสวนใด: ใช้เท่าที่มีในไฟล์
     if (!f) return d;
-    const to = bangkokNow().slice(0, 10), from = shiftDate(to, -(TRAIN_DAYS + TEST_DAYS));
+    const to = bangkokNow().slice(0, 10);
+    let from = shiftDate(to, -(TRAIN_DAYS + TEST_DAYS));
+    // ยืดย้อนไปถึงวันฝนล่าสุด เพื่อให้พยากรณ์นับวันแล้งต่อจากตัวเลขจริง
+    // ถ้านับย้อนไม่สำเร็จ ยังพยากรณ์ได้ตามปกติ (ตัวเลขแล้งจะแสดงเป็น "อย่างน้อย")
+    const before: Prior = await priorDry(f, from).catch(() => ({ days: 0, open: true }));
+    if (before.from) from = shiftDate(before.from, -1);
     // บล็อกที่ดึงไว้แล้วตอนเปิดดูข้อมูลจะถูกใช้ซ้ำ ไม่ต้องดึงใหม่
     const { weather, tensio } = await rowsFor(f.id, from, to);
     const recent = weather.length ? clip(fromSfi(f.station, weather, tensio), from, to) : null;
@@ -207,9 +262,61 @@ function Dashboard({ user }: { user: User }) {
     return () => document.removeEventListener("pointerdown", close);
   }, []);
 
-  function pickStage(s: StageId) {
-    setStage(s);
-    try { localStorage.setItem("stage", s); } catch {}
+  /* ---------- ระยะต้น ---------- */
+  const place = ds?.farmId ?? ds?.station.name ?? "";
+  const region = ds ? regionOf(ds.station.province) : null;
+  const rainFarm = farms?.find((f) => f.id === ds?.farmId)?.id;
+
+  useEffect(() => {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem("stage:" + place); } catch {}
+    setChoice(STAGES.some((x) => x.id === saved) ? (saved as StageId) : "auto");
+  }, [place]);
+
+  // ดึงฝนย้อนหลังของฤดูนี้จากสถานีอยู่เบื้องหลัง เพื่อหาช่วงแล้งที่ชักนำดอก
+  useEffect(() => {
+    const from = rainFarm && region ? historyStart(today, region) : null;
+    const f = farms?.find((x) => x.id === rainFarm);
+    if (!from || !f) return;
+    let stale = false;
+    rowsFor(f.id, from, today).then(({ weather, tensio }) => {
+      const days = weather.length ? analyze(clip(fromSfi(f.station, weather, tensio), from, today)).days : [];
+      if (!stale) setHistory({ farmId: f.id, days });
+    }).catch(() => { if (!stale) setHistory({ farmId: f.id, days: null }); });
+    return () => { stale = true; };
+  }, [rainFarm, region, today]);
+
+  const rain = history && history.farmId === rainFarm ? history.days : undefined;
+  const shownObserved = farms?.find((f) => f.id === ds?.farmId)?.observed;
+  // ลำดับความเชื่อถือ: วันที่สังเกตจริง > ช่วงแล้งที่สถานีวัด > ปฏิทินภาค
+  const estimate = useMemo(() => observedStage(today, shownObserved) ?? (region ? estimateStage(today, region, rain ?? undefined) : null), [shownObserved, region, today, rain]);
+  const observedUsed = estimate?.from === "observed";
+  const stage: StageId = estimate ? (choice === "auto" ? estimate.stage : choice) : (choice === "auto" ? manual : choice);
+  const checking = !observedUsed && !!(rainFarm && region && historyStart(today, region) && rain === undefined);
+  const stageNote = !estimate ? "ยังคำนวณอัตโนมัติไม่ได้สำหรับจังหวัดของสถานีนี้ กรุณาเลือกเอง"
+    : choice !== "auto" ? "เลือกเอง"
+    : [
+      `${observedUsed ? "คำนวณจาก" : "ประมาณอัตโนมัติจาก"}${estimate.basis}`,
+      observedUsed ? "" : checking ? "กำลังตรวจข้อมูลฝนของสถานี" : rain === null ? "ดึงข้อมูลฝนของสถานีไม่สำเร็จ" : "",
+      region === "east" ? "" : "เกณฑ์และคำแนะนำยังอ้างอิงภาคตะวันออก",
+      observedUsed ? "" : "บันทึกวันเห็นตาดอกหรือดอกบานเพื่อให้ตรงกับต้นจริง",
+    ].filter(Boolean).join(" · ");
+
+  /** เก็บวันที่สังเกตไว้กับสวนในบัญชี แล้วกลับไปใช้โหมดอัตโนมัติ */
+  async function saveObserved(farmId: string, observed: Observed) {
+    const r = await api<{ observed: Observed }>(`/api/farms/${farmId}`, "PATCH", { observed });
+    setFarms((list) => list?.map((f) => (f.id === farmId ? { ...f, observed: r.observed } : f)) ?? list);
+    pickStage("auto");
+  }
+
+  function pickStage(s: StageId | "auto") {
+    setChoice(s);
+    try {
+      if (s === "auto") return localStorage.removeItem("stage:" + place);
+      setManual(s);
+      localStorage.setItem("stage", s);
+      localStorage.setItem("stage:" + place, s);
+    } catch {}
   }
 
   function show(list: Dataset[]) {
@@ -231,25 +338,27 @@ function Dashboard({ user }: { user: User }) {
     await new Promise((r) => setTimeout(r, 120));
   }
 
-  async function pull(target: Farm | undefined = farm) {
+  async function pull(target: Farm | undefined = farm, from = start, to = end) {
     if (!target) return;
     const farm = target;
     const st = farm.station;
-    if (!start || !end) return setErr("กรุณาเลือกวันที่ให้ครบ");
-    if (start > end) return setErr("วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด");
+    if (!from || !to) return setErr("กรุณาเลือกวันที่ให้ครบ");
+    if (from > to) return setErr("วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด");
     setErr("");
     const soil = (st.tensioQty ?? 0) > 0;
     const info: Loading = {
-      title: farm.name, subtitle: thRange(start, end), phase: "read", done: 0, total: 1,
+      title: farm.name, subtitle: thRange(from, to), phase: "read", done: 0, total: 1,
       readLabel: soil ? "ดึงข้อมูลอากาศและความชื้นดิน" : "ดึงข้อมูลอากาศ", detail: "",
     };
     window.scrollTo({ top: 0 });
     try {
-      const { weather, tensio } = await rowsFor(farm.id, start, end, (done, total, next) =>
+      const { weather, tensio } = await rowsFor(farm.id, from, to, (done, total, next) =>
         setLoading({ ...info, done, total, detail: done < total ? `ช่วง ${next} · เสร็จแล้ว ${done} จาก ${total} ชุด` : `ครบ ${total} ชุด` }));
-      const ds = weather.length ? clip(fromSfi(st, weather, tensio), start, end) : null;
+      const ds = weather.length ? clip(fromSfi(st, weather, tensio), from, to) : null;
       if (!ds?.recs.length) throw new Error("ไม่พบข้อมูลในช่วงวันที่นี้");
       await startAnalyze({ ...info, done: 1, total: 1 });
+      // ตั้งช่วงวันที่เมื่อโหลดสำเร็จ ถ้าล้มเหลว ปุ่มช่วงวันจะยังตรงกับข้อมูลที่แสดงอยู่
+      setStart(from); setEnd(to);
       show([{ ...ds, farmId: farm.id }]);
     } catch (e) {
       if (e instanceof ApiError && e.code === "SFI_PASSWORD") setReconnect(farm.id);
@@ -332,6 +441,18 @@ function Dashboard({ user }: { user: User }) {
 
   return (
     <>
+      {/* อยู่ที่นี่ตลอด จึงเด้งครั้งเดียวตอนเข้าหน้าเลือกสวน ไม่เด้งซ้ำเมื่อกดกลับมาเปลี่ยนสวน */}
+      <NewYear uid={user.uid} />
+
+      {a && phone ? (
+        <MobileTop a={a} title={shownFarm?.name ?? a.ds.station.name} stage={stage} canFetch={!!shownFarm}
+          choice={estimate ? choice : stage} autoStage={estimate?.stage} stageNote={stageNote}
+          observed={shownFarm?.observed} onObserved={shownFarm ? (o) => saveObserved(shownFarm.id, o) : undefined}
+          start={start} end={end} today={today} presets={presets} busy={!!busy} loading={!!loading} sets={sets} cur={cur}
+          onRange={(from, to) => shownFarm && pull(shownFarm, from, to)}
+          onRefresh={() => { if (shownFarm) { dropLive(shownFarm.id); pull(shownFarm); } }}
+          onStage={pickStage} onSet={setCur} onExport={doExport} onCsv={csv} onLeave={() => ask("leave")} />
+      ) : (
       <header className={a || loading ? "top compact" : "top"}>
         <div className="wrap">
           {loading && !a ? (
@@ -376,26 +497,38 @@ function Dashboard({ user }: { user: User }) {
                   </>
                 )}
                 <label className="stage"><span>ระยะต้นตอนนี้</span>
-                  <select value={stage} onChange={(e) => pickStage(e.target.value as StageId)}>{STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                  <select value={estimate ? choice : stage} title={stageNote} onChange={(e) => pickStage(e.target.value as StageId | "auto")}>
+                    {estimate && <option value="auto">อัตโนมัติ: {STAGES.find((x) => x.id === estimate.stage)!.short}</option>}
+                    {STAGES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
                 </label>
                 {sets.length > 1 && (
                   <label className="stage"><span>ชุดข้อมูล</span><select value={cur} onChange={(e) => setCur(+e.target.value)}>{sets.map((d, i) => <option key={i} value={i}>{d.station.name}</option>)}</select></label>
                 )}
                 </fieldset>
+                <p className="stage-note">{stageNote}</p>
               </form>
+              {shownFarm && (
+                <details className="obs">
+                  <summary>บันทึกวันเห็นตาดอก / ดอกบาน</summary>
+                  <ObservedForm key={shownFarm.id} value={shownFarm.observed} today={today} onSave={(o) => saveObserved(shownFarm.id, o)} />
+                </details>
+              )}
             </>
           ) : (
             <Intro>
               <div className="account">
                 <span>ผู้ใช้ <b>{usernameOf(user)}</b></span>
+                {admin && <a className="btn ghost" href="/admin">จัดการผู้ใช้</a>}
                 <button type="button" className="btn ghost" onClick={() => logout()}>ออกจากระบบ</button>
               </div>
             </Intro>
           )}
         </div>
       </header>
+      )}
 
-      <main className="app">
+      <main className={a && phone ? "app m-app" : "app"}>
         {a && !loading && messages}
 
         {loading && !a && <LoadingView {...loading} />}

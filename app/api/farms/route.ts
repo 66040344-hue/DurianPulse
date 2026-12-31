@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     const snap = await farmsOf(uid).get();
     const farms: Farm[] = snap.docs.map((d) => {
       const x = d.data();
-      return { id: d.id, name: x.name, sfiUser: x.sfiUser, station: x.station };
+      return { id: d.id, name: x.name, sfiUser: x.sfiUser, station: x.station, observed: x.observed };
     });
     farms.sort((a, b) => a.name.localeCompare(b.name, "th"));
     return { farms };
@@ -47,7 +47,8 @@ export async function POST(req: Request) {
       if (!station) throw new HttpError(400, "ไม่พบสถานีที่เลือกในบัญชีนี้");
       const id = farmId(sfiUser, station.name);
       const name = String(p.name ?? "").trim().slice(0, 80) || station.name;
-      batch.set(farmsOf(uid).doc(id), { name, sfiUser, secret, station, updatedAt: new Date().toISOString() });
+      // เขียนเฉพาะฟิลด์เหล่านี้ เพื่อให้การเพิ่มสถานีซ้ำไม่ลบวันที่สังเกตที่บันทึกไว้
+      batch.set(farmsOf(uid).doc(id), { name, sfiUser, secret, station, updatedAt: new Date().toISOString() }, { mergeFields: ["name", "sfiUser", "secret", "station", "updatedAt"] });
       added.push(id);
     }
     await batch.commit();

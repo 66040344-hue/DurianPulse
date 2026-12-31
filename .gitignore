@@ -1,0 +1,13 @@
+node_modules
+.next
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+*.log
+# ค่าลับ: กันทุกไฟล์ .env ยกเว้นไฟล์ตัวอย่าง (ห้ามใส่ค่าจริงในไฟล์ตัวอย่าง)
+.env*
+!.env.example
+*firebase-adminsdk*.json
+*serviceAccount*.json
+*service-account*.json
+*.pem

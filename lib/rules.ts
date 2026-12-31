@@ -97,7 +97,7 @@ export function insights(a: Analysis, stage: StageId): Insight[] {
     const lvl = s.dryNow >= 14 ? "ok" : s.dryNow >= 7 ? "warn" : "bad";
     out.push({
       level: lvl, tag: "ชักนำตาดอก", title: s.dryNow >= 14 ? "แล้งต่อเนื่องนานพอที่จะเริ่มเห็นผล" : s.dryNow >= 7 ? "สภาพเริ่มเอื้อ แต่แล้งยังไม่นานพอ" : "ยังมีฝนรบกวนการคุมน้ำ",
-      body: `ฝน <1 มม./วันต่อเนื่อง ${s.dryNow} วัน${s.dryNowFrom ? ` (ตั้งแต่ ${thDate(s.dryNowFrom)})` : ""} · คืนที่ Tmin ≤22°C ${s.coolNights} คืน · Tmax−Tmin เฉลี่ย ${s.dtrAvg}°C · งานวิจัยรายงานว่าแล้ง (ฝน <1 มม./วัน) ต่อเนื่องราว ${need} วันช่วยกระตุ้นการสร้างตาดอก`,
+      body: `ฝน <1 มม./วันต่อเนื่อง ${s.dryAtLeast ? "อย่างน้อย " : ""}${s.dryNow} วัน${s.dryNowFrom ? ` (ตั้งแต่ ${thDate(s.dryNowFrom)})` : ""} · คืนที่ Tmin ≤22°C ${s.coolNights} คืน · Tmax−Tmin เฉลี่ย ${s.dtrAvg}°C · งานวิจัยรายงานว่าแล้ง (ฝน <1 มม./วัน) ต่อเนื่องราว ${need} วันช่วยกระตุ้นการสร้างตาดอก`,
       actions: [
         "ถ้าใบชุดสุดท้ายแก่เต็มที่แล้ว คุมน้ำต่อจนเห็นตาดอก (ตาปู) ชัด แล้วค่อยกลับมาให้น้ำทีละน้อย",
         rainy7.length ? `7 วันล่าสุดมีฝน ${rainy7.length} วัน (${ds(rainy7.map((d) => d.date))}) — ระวังต้นแตกใบอ่อนแทนดอก` : "7 วันล่าสุดไม่มีฝน ≥1 มม.",
@@ -169,7 +169,7 @@ export function insights(a: Analysis, stage: StageId): Insight[] {
 export function headline(a: Analysis): string {
   const s = a.summary, parts: string[] = [];
   parts.push(`ฝนรวม ${s.rainTotal ?? "–"} มม. (${s.rainDays} วันที่ฝน ≥1 มม.)`);
-  if (s.dryNow >= 3) parts.push(`แล้งต่อเนื่อง ${s.dryNow} วันถึง ${thDate(s.to)}`);
+  if (s.dryNow >= 3) parts.push(`แล้งต่อเนื่อง ${s.dryAtLeast ? "อย่างน้อย " : ""}${s.dryNow} วันถึง ${thDate(s.to)}`);
   if (s.daysT35) parts.push(`ร้อน ≥35°C ${s.daysT35} วัน`);
   if (s.daysVpd25) parts.push(`VPD >2.5 kPa ${s.daysVpd25} วัน`);
   return parts.join(" · ");

@@ -26,12 +26,16 @@ export type Station = {
   tensioQty?: number;
 };
 
+/** วันที่เจ้าของสวนสังเกตเห็นจริง (YYYY-MM-DD) */
+export type Observed = { bud?: string; bloom?: string };
+
 /** สวนที่ผู้ใช้เพิ่มไว้ (1 สวน = 1 สถานี) */
 export type Farm = {
   id: string;
   name: string;
   sfiUser: string;
   station: Station;
+  observed?: Observed;
 };
 
 export type Dataset = {
